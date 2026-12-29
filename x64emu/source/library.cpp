@@ -1,0 +1,172 @@
+#include <source/x64emu.hpp>
+#include <source/emulator/emulator.hpp>
+#include <source/memory/memory.hpp>
+#include <cstring>
+#include <fstream>
+#include <vector>
+
+namespace
+{
+	constexpr std::uint64_t code_base = 0x10000000ULL;
+	constexpr std::size_t stack_size = 0x100000;
+	constexpr std::uint64_t return_sentinel = 0xDEADBEEFDEADBEEFULL;
+}
+
+namespace x64emu
+{
+	auto version ( ) -> const char*
+	{
+		return "1.0.0";
+	}
+
+	auto run_code ( const std::uint8_t* code, std::size_t size,
+					std::uint64_t entry_offset,
+					std::size_t max_instructions,
+					bool trace,
+					std::uint64_t fs_base,
+					std::uint64_t gs_base,
+					std::uint64_t stack_base ) -> run_result
+	{
+		run_result out{};
+
+		if ( code == nullptr || size == 0 || entry_offset >= size )
+		{
+			return out;
+		}
+
+		std::vector< std::uint8_t > image ( code, code + size );
+		image.resize ( size + 15, 0 );
+		std::vector< std::uint8_t > stack ( stack_size, 0 );
+
+		auto read_callback = [ & ] ( std::uint64_t address, void* buffer, std::size_t length ) -> bool
+		{
+			if ( buffer == nullptr || length == 0 )
+			{
+				return false;
+			}
+
+			if ( address >= code_base && address + length <= code_base + image.size ( ) )
+			{
+				std::memcpy ( buffer, &image[ static_cast< std::size_t > ( address - code_base ) ], length );
+				return true;
+			}
+
+			if ( address >= stack_base && address + length <= stack_base + stack.size ( ) )
+			{
+				std::memcpy ( buffer, &stack[ static_cast< std::size_t > ( address - stack_base ) ], length );
+				return true;
+			}
+
+			return false;
+		};
+
+		auto write_callback = [ & ] ( std::uint64_t address, const void* buffer, std::size_t length ) -> bool
+		{
+			if ( buffer == nullptr || length == 0 )
+			{
+				return false;
+			}
+
+			if ( address >= stack_base && address + length <= stack_base + stack.size ( ) )
+			{
+				std::memcpy ( &stack[ static_cast< std::size_t > ( address - stack_base ) ], buffer, length );
+				return true;
+			}
+
+			return false;
+		};
+
+		emulator cpu ( read_callback, write_callback );
+		cpu.set_debug ( trace );
+		cpu.set_module_base ( code_base );
+
+		auto& state = cpu.get_cpu ( );
+
+		const auto rsp = stack_base + stack_size - 8;
+		std::uint64_t sentinel = return_sentinel;
+
+		cpu.get_memory ( ).write ( rsp, &sentinel, sizeof ( sentinel ) );
+		state.write_gpr ( 4, rsp );
+		state.fs_base = fs_base;
+		state.gs_base = gs_base;
+
+		out.ok = cpu.run ( code_base + entry_offset, return_sentinel, max_instructions );
+		out.rip = state.rip;
+		out.rax = state.read_gpr ( 0 );
+
+		return out;
+	}
+
+	auto run_file ( const char* path,
+					std::uint64_t entry_offset,
+					std::size_t max_instructions,
+					bool trace,
+					std::uint64_t fs_base,
+					std::uint64_t gs_base,
+					std::uint64_t stack_base ) -> run_result
+	{
+		if ( path == nullptr )
+		{
+			return { };
+		}
+
+		std::ifstream file ( path, std::ios::binary | std::ios::ate );
+
+		if ( !file )
+		{
+			return { };
+		}
+
+		const auto size = static_cast< std::size_t > ( file.tellg ( ) );
+
+		if ( size == 0 )
+		{
+			return { };
+		}
+
+		std::vector< std::uint8_t > image ( size );
+
+		file.seekg ( 0, std::ios::beg );
+
+		if ( !file.read ( reinterpret_cast< char* > ( image.data ( ) ), static_cast< std::streamsize > ( size ) ) )
+		{
+			return { };
+		}
+
+		return run_code ( image.data ( ), image.size ( ), entry_offset, max_instructions, trace, fs_base, gs_base, stack_base );
+	}
+}
+
+extern "C"
+{
+	auto x64emu_version ( void ) -> const char*
+	{
+		return x64emu::version ( );
+	}
+
+	auto x64emu_run_code ( const uint8_t* code, size_t size,
+						   uint64_t entry_offset,
+						   size_t max_instructions,
+						   int trace,
+						   uint64_t fs_base,
+						   uint64_t gs_base,
+						   uint64_t stack_base ) -> x64emu_run_result
+	{
+		const auto result = x64emu::run_code ( code, size, entry_offset, max_instructions,
+				trace != 0, fs_base, gs_base, stack_base );
+		return { result.ok ? 1 : 0, result.rip, result.rax };
+	}
+
+	auto x64emu_run_file ( const char* path,
+						   uint64_t entry_offset,
+						   size_t max_instructions,
+						   int trace,
+						   uint64_t fs_base,
+						   uint64_t gs_base,
+						   uint64_t stack_base ) -> x64emu_run_result
+	{
+		const auto result = x64emu::run_file ( path, entry_offset, max_instructions,
+				trace != 0, fs_base, gs_base, stack_base );
+		return { result.ok ? 1 : 0, result.rip, result.rax };
+	}
+}

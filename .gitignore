@@ -1,0 +1,33 @@
+# Build outputs (MSBuild puts everything in bin/)
+bin/
+obj/
+out/
+*.exe
+*.dll
+*.lib
+*.pdb
+*.ilk
+*.iobj
+*.ipdb
+*.exp
+*.obj
+*.tlog
+*.log
+*.obj.dt.d.json
+*.obj.dt.module.json
+*.obj.dt.module.json.command
+*.recipe
+
+# Visual Studio / IDE
+.vs/
+*.suo
+*.user
+*.VC.db
+*.VC.opendb
+.vscode/
+.idea/
+
+# Tooling
+.freebuff/
+*.tmp
+*.swp

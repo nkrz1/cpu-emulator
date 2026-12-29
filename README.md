@@ -1,0 +1,223 @@
+# x64emu
+
+> **Important: this project absolutely does not replace Unicorn.**
+> It is **not made to replace Unicorn**. It is a **personal, educational** project.
+> It does not try to be compatible, complete, or equal to Unicorn. If you need a
+> reliable, maintained CPU emulator, use [Unicorn](https://github.com/unicorn-engine/unicorn).
+
+## What is it?
+
+`x64emu` is a small x64 emulator written in C++20 for Windows, made for learning.
+It decodes and executes a subset of x64 instructions (general registers, flags,
+stack, SSE/AVX, control flow...) on a memory image given by read and write callbacks.
+
+The project has these parts:
+
+- `x64emu_lib`: the static library (`x64emu-lib.lib`) and its public C/C++ API (`x64emu.h`).
+- `x64emu`: a CLI (`x64emu-main.exe`) that runs a raw binary file that contains x64 code.
+- `examples/`: two examples, one in C and one in C++.
+- `tests/`: CLI tests and a comparison against the real CPU behavior.
+
+## Why this project?
+
+To learn how an x64 CPU works: decoding, execution, stack, flags, and so on.
+
+It can also help the [rdbg](https://github.com/nkrz1/rdbg) project: potentially
+to **simulate a CPU in the debugger** while taking the **stack** and other things
+(registers, flags, memory) into account. Nothing is promised: it is only a direction.
+
+Again: **Unicorn is not the goal to beat or to replace.**
+
+## Requirements
+
+- Windows x64
+- Visual Studio (C++ tools and `msbuild`, toolset `v145`)
+
+## Build
+
+```bat
+msbuild x64emu.slnx /p:Configuration=Release /p:Platform=x64
+```
+
+The outputs go to `bin/`:
+
+- `bin/x64emu-main.exe`: the CLI
+- `bin/x64emu-lib.lib`: the static library
+- `bin/x64emu.h`: the public header, copied next to the library
+
+## Use the CLI
+
+```bat
+x64emu-main.exe <file> [options]
+x64emu-main.exe --version
+```
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--entry <hex>` | start offset in the file (default: 0) |
+| `--max <n>` | maximum number of instructions to run (default: 100000) |
+| `--fs-base <hex>` | initial FS segment base (default: 0) |
+| `--gs-base <hex>` | initial GS segment base (default: 0) |
+| `--stack-base <hex>` | stack base, 1 MiB (default: 7FFF00000000) |
+| `--trace` | print each instruction |
+
+Output: `ok=<0|1> rip=0x... rax=0x...`. The code stops when it returns to the
+sentinel address placed on the stack (`ret`).
+
+## Library example
+
+The simplest way is to build a small piece of machine code and pass it to
+`x64emu::run_code`.
+
+```cpp
+#include "x64emu.h"
+#include <cstdio>
+
+int main()
+{
+    unsigned char code[] = {
+        0x48, 0xC7, 0xC0, 0x0A, 0x00, 0x00, 0x00,
+        0x48, 0x83, 0xC0, 0x20,
+        0xC3
+    };
+
+    auto result = x64emu::run_code(code, sizeof(code));
+
+    std::printf("ok=%d rip=0x%llx rax=0x%llx\n",
+        result.ok ? 1 : 0,
+        static_cast<unsigned long long>(result.rip),
+        static_cast<unsigned long long>(result.rax));
+
+    return (result.ok && result.rax == 42) ? 0 : 1;
+}
+```
+
+Two full examples are included:
+
+- `examples/c_example.c`: the C API version (`x64emu_run_code`).
+- `examples/cpp_example.cpp`: the C++ version (`x64emu::run_code`).
+
+To build and run them (after you build the library):
+
+```bat
+examples\build.bat
+```
+
+Each example checks that `rax == 42` and returns 0 when it is true.
+
+## Example tests and output
+
+### CLI on a tiny program
+
+The simplest program is `mov eax, 42; ret`, hex bytes `B8 2A 00 00 00 C3`.
+Save the bytes to `hello.bin` and run:
+
+```bat
+bin\x64emu-main.exe hello.bin
+```
+
+Output:
+
+```text
+ok=1 rip=0xdeadbeefdeadbeef rax=0x2a
+```
+
+`ok=1` means the program stopped by `ret`. `rax=0x2a` is 42. `rip` is the sentinel
+return address.
+
+With `--trace`, the CLI prints each instruction:
+
+```bat
+bin\x64emu-main.exe hello.bin --trace
+```
+
+Output:
+
+```text
+[emu] rip=0x10000000 (ida: 0x180000000) type=1 len=5
+[emu] rip=0x10000005 (ida: 0x180000005) type=47 len=1
+[emu] run OK at end_address after 2 instructions
+ok=1 rip=0xdeadbeefdeadbeef rax=0x2a
+```
+
+### CLI on a loop
+
+This program adds 10 + 9 + ... + 1 in a loop:
+
+```asm
+xor eax, eax
+mov ecx, 10
+loop:
+    add rax, rcx
+    dec rcx
+    jnz loop
+    ret
+```
+
+The program starts with `rax = 0` and `rcx = 10`. The loop adds `rcx` to `rax` and
+decrements `rcx` until it is zero.
+
+Hex bytes: `31 C0 B9 0A 00 00 00 48 01 C8 48 FF C9 75 F8 C3`.
+
+```bat
+bin\x64emu-main.exe sum.bin
+```
+
+Output:
+
+```text
+ok=1 rip=0xdeadbeefdeadbeef rax=0x37
+```
+
+`0x37` is 55, the sum of 1 to 10.
+
+### Normal x64 code on the real CPU and in x64emu
+
+The runtime comparison runs the same x64 machine code in two ways: natively on the
+real CPU, and in x64emu. Then it compares `rax`.
+
+```bat
+tests\run_runtime_compare.bat
+```
+
+Output (shortened):
+
+```text
+[PASS] add_basic                    native=0x28 emu=ok1 rax=0x28
+[PASS] imul_reg                     native=0x2a emu=ok1 rax=0x2a
+[PASS] factorial_5                  native=0x78 emu=ok1 rax=0x78
+[PASS] call_add                     native=0x2a emu=ok1 rax=0x2a
+[PASS] r8_register                  native=0x28 emu=ok1 rax=0x28
+[PASS] sse_addsd                    native=0x7 emu=ok1 rax=0x7
+[PASS] vpxor_256_high               native=0xffffffffffffffff emu=ok1 rax=0xffffffffffffffff
+[PASS] vfmadd132ps                  native=0x4226000041280000 emu=ok1 rax=0x4226000041280000
+19/19 runtime comparisons passed
+```
+
+### CLI test suite
+
+You can run the included tests like this:
+
+```powershell
+# CLI tests (each test is a small x64 program in hex with the expected rax value)
+powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1
+```
+
+```bat
+:: Comparison with the real CPU behavior
+tests\run_runtime_compare.bat
+```
+
+## Limits
+
+- Windows only.
+- Only a subset of instructions: many opcodes are not implemented.
+- The behavior is not guaranteed to match a real CPU on all edge cases.
+- No full support for exceptions, interrupts, system calls, and so on.
+- **It is not a replacement for Unicorn, and that is not the goal.**
+
+## License / use
+
+Personal and educational project. Use it to learn, not as a critical dependency.
