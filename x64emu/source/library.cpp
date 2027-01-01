@@ -16,7 +16,7 @@ namespace x64emu
 {
 	auto version ( ) -> const char*
 	{
-		return "1.0.0";
+		return "1.1.0";
 	}
 
 	auto run_code ( const std::uint8_t* code, std::size_t size,
