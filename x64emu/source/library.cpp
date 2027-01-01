@@ -10,28 +10,28 @@ namespace
 	constexpr std::uint64_t code_base = 0x10000000ULL;
 	constexpr std::size_t stack_size = 0x100000;
 	constexpr std::uint64_t return_sentinel = 0xDEADBEEFDEADBEEFULL;
-}
+	constexpr std::uint64_t return_sentinel32 = 0xDEADBEEFULL;
+	constexpr std::uint64_t default_stack_base32 = 0x20000000ULL;
 
-namespace x64emu
-{
-	auto version ( ) -> const char*
+	auto run_code_impl ( const std::uint8_t* code, std::size_t size,
+						std::uint64_t entry_offset,
+						std::size_t max_instructions,
+						bool trace,
+						std::uint64_t fs_base,
+						std::uint64_t gs_base,
+						std::uint64_t stack_base,
+						bool is_32 ) -> x64emu::run_result
 	{
-		return "1.1.0";
-	}
-
-	auto run_code ( const std::uint8_t* code, std::size_t size,
-					std::uint64_t entry_offset,
-					std::size_t max_instructions,
-					bool trace,
-					std::uint64_t fs_base,
-					std::uint64_t gs_base,
-					std::uint64_t stack_base ) -> run_result
-	{
-		run_result out{};
+		x64emu::run_result out{};
 
 		if ( code == nullptr || size == 0 || entry_offset >= size )
 		{
 			return out;
+		}
+
+		if ( is_32 && stack_base > 0xFFFFFFFFULL )
+		{
+			stack_base = default_stack_base32;
 		}
 
 		std::vector< std::uint8_t > image ( code, code + size );
@@ -78,23 +78,88 @@ namespace x64emu
 
 		emulator cpu ( read_callback, write_callback );
 		cpu.set_debug ( trace );
+		cpu.set_mode ( is_32 );
 		cpu.set_module_base ( code_base );
 
 		auto& state = cpu.get_cpu ( );
 
-		const auto rsp = stack_base + stack_size - 8;
-		std::uint64_t sentinel = return_sentinel;
+		const std::size_t sentinel_size = is_32 ? 4 : 8;
+		const std::uint64_t sentinel = is_32 ? return_sentinel32 : return_sentinel;
+		std::uint64_t rsp = stack_base + stack_size - sentinel_size;
 
-		cpu.get_memory ( ).write ( rsp, &sentinel, sizeof ( sentinel ) );
+		if ( is_32 )
+		{
+			rsp &= 0xFFFFFFFFULL;
+		}
+
+		cpu.get_memory ( ).write ( rsp, &sentinel, sentinel_size );
 		state.write_gpr ( 4, rsp );
 		state.fs_base = fs_base;
 		state.gs_base = gs_base;
 
-		out.ok = cpu.run ( code_base + entry_offset, return_sentinel, max_instructions );
+		out.ok = cpu.run ( code_base + entry_offset, sentinel, max_instructions );
 		out.rip = state.rip;
 		out.rax = state.read_gpr ( 0 );
 
 		return out;
+	}
+
+	auto read_file ( const char* path, std::vector< std::uint8_t >& image ) -> bool
+	{
+		if ( path == nullptr )
+		{
+			return false;
+		}
+
+		std::ifstream file ( path, std::ios::binary | std::ios::ate );
+
+		if ( !file )
+		{
+			return false;
+		}
+
+		const auto size = static_cast< std::size_t > ( file.tellg ( ) );
+
+		if ( size == 0 )
+		{
+			return false;
+		}
+
+		image.resize ( size );
+		file.seekg ( 0, std::ios::beg );
+
+		return static_cast< bool > ( file.read ( reinterpret_cast< char* > ( image.data ( ) ), static_cast< std::streamsize > ( size ) ) );
+	}
+}
+
+namespace x64emu
+{
+	auto version ( ) -> const char*
+	{
+		return "1.2.0";
+	}
+
+	auto run_code ( const std::uint8_t* code, std::size_t size,
+					std::uint64_t entry_offset,
+					std::size_t max_instructions,
+					bool trace,
+					std::uint64_t fs_base,
+					std::uint64_t gs_base,
+					std::uint64_t stack_base ) -> run_result
+	{
+		return run_code_impl ( code, size, entry_offset, max_instructions, trace, fs_base, gs_base, stack_base, false );
+	}
+
+	auto run_code_ex ( const std::uint8_t* code, std::size_t size,
+					   std::uint64_t entry_offset,
+					   std::size_t max_instructions,
+					   bool trace,
+					   std::uint64_t fs_base,
+					   std::uint64_t gs_base,
+					   std::uint64_t stack_base,
+					   x64emu_mode mode ) -> run_result
+	{
+		return run_code_impl ( code, size, entry_offset, max_instructions, trace, fs_base, gs_base, stack_base, mode == X64EMU_MODE_X32 );
 	}
 
 	auto run_file ( const char* path,
@@ -105,35 +170,33 @@ namespace x64emu
 					std::uint64_t gs_base,
 					std::uint64_t stack_base ) -> run_result
 	{
-		if ( path == nullptr )
+		std::vector< std::uint8_t > image;
+
+		if ( !read_file ( path, image ) )
 		{
 			return { };
 		}
 
-		std::ifstream file ( path, std::ios::binary | std::ios::ate );
+		return run_code_impl ( image.data ( ), image.size ( ), entry_offset, max_instructions, trace, fs_base, gs_base, stack_base, false );
+	}
 
-		if ( !file )
+	auto run_file_ex ( const char* path,
+					   std::uint64_t entry_offset,
+					   std::size_t max_instructions,
+					   bool trace,
+					   std::uint64_t fs_base,
+					   std::uint64_t gs_base,
+					   std::uint64_t stack_base,
+					   x64emu_mode mode ) -> run_result
+	{
+		std::vector< std::uint8_t > image;
+
+		if ( !read_file ( path, image ) )
 		{
 			return { };
 		}
 
-		const auto size = static_cast< std::size_t > ( file.tellg ( ) );
-
-		if ( size == 0 )
-		{
-			return { };
-		}
-
-		std::vector< std::uint8_t > image ( size );
-
-		file.seekg ( 0, std::ios::beg );
-
-		if ( !file.read ( reinterpret_cast< char* > ( image.data ( ) ), static_cast< std::streamsize > ( size ) ) )
-		{
-			return { };
-		}
-
-		return run_code ( image.data ( ), image.size ( ), entry_offset, max_instructions, trace, fs_base, gs_base, stack_base );
+		return run_code_impl ( image.data ( ), image.size ( ), entry_offset, max_instructions, trace, fs_base, gs_base, stack_base, mode == X64EMU_MODE_X32 );
 	}
 
 	auto run_memory ( x64emu_read_fn read_fn, x64emu_write_fn write_fn, x64emu_step_fn step_fn,
@@ -186,15 +249,22 @@ namespace x64emu
 				} );
 			}
 
+			const bool is_32 = init.mode == X64EMU_MODE_X32;
+			cpu.set_mode ( is_32 );
+
 			auto& state = cpu.get_cpu ( );
 			state.reset ( );
 
 			for ( std::size_t i = 0; i < 16; i++ )
 			{
-				state.gpr[ i ] = init.gpr[ i ];
+				state.gpr[ i ] = is_32 ? ( init.gpr[ i ] & 0xFFFFFFFFULL ) : init.gpr[ i ];
 			}
 
-			state.rip = init.rip;
+			state.rip = is_32 ? ( init.rip & 0xFFFFFFFFULL ) : init.rip;
+			if ( is_32 )
+			{
+				stop_address &= 0xFFFFFFFFULL;
+			}
 			state.rflags = init.rflags;
 			state.fs_base = init.fs_base;
 			state.gs_base = init.gs_base;
@@ -300,6 +370,21 @@ extern "C"
 		return { result.ok ? 1 : 0, result.rip, result.rax };
 	}
 
+	auto x64emu_run_code_ex ( const uint8_t* code, size_t size,
+						  uint64_t entry_offset,
+						  size_t max_instructions,
+						  int trace,
+						  uint64_t fs_base,
+						  uint64_t gs_base,
+						  uint64_t stack_base,
+						  int mode ) -> x64emu_run_result
+	{
+		const auto result = x64emu::run_code_ex ( code, size, entry_offset, max_instructions,
+				trace != 0, fs_base, gs_base, stack_base,
+				mode == X64EMU_MODE_X32 ? X64EMU_MODE_X32 : X64EMU_MODE_X64 );
+		return { result.ok ? 1 : 0, result.rip, result.rax };
+	}
+
 	auto x64emu_run_file ( const char* path,
 						   uint64_t entry_offset,
 						   size_t max_instructions,
@@ -310,6 +395,21 @@ extern "C"
 	{
 		const auto result = x64emu::run_file ( path, entry_offset, max_instructions,
 				trace != 0, fs_base, gs_base, stack_base );
+		return { result.ok ? 1 : 0, result.rip, result.rax };
+	}
+
+	auto x64emu_run_file_ex ( const char* path,
+						   uint64_t entry_offset,
+						   size_t max_instructions,
+						   int trace,
+						   uint64_t fs_base,
+						   uint64_t gs_base,
+						   uint64_t stack_base,
+						   int mode ) -> x64emu_run_result
+	{
+		const auto result = x64emu::run_file_ex ( path, entry_offset, max_instructions,
+				trace != 0, fs_base, gs_base, stack_base,
+				mode == X64EMU_MODE_X32 ? X64EMU_MODE_X32 : X64EMU_MODE_X64 );
 		return { result.ok ? 1 : 0, result.rip, result.rax };
 	}
 

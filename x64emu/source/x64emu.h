@@ -31,6 +31,12 @@ typedef struct x64emu_run_result
 	uint64_t rax;
 } x64emu_run_result;
 
+typedef enum x64emu_mode
+{
+	X64EMU_MODE_X64 = 0,   /* 64-bit mode (default) */
+	X64EMU_MODE_X32 = 1    /* 32-bit x86 mode */
+} x64emu_mode;
+
 X64EMU_API const char* x64emu_version(void);
 
 X64EMU_API x64emu_run_result x64emu_run_code(const uint8_t* code, size_t size,
@@ -41,6 +47,15 @@ X64EMU_API x64emu_run_result x64emu_run_code(const uint8_t* code, size_t size,
 	uint64_t gs_base,
 	uint64_t stack_base);
 
+X64EMU_API x64emu_run_result x64emu_run_code_ex(const uint8_t* code, size_t size,
+	uint64_t entry_offset,
+	size_t max_instructions,
+	int trace,
+	uint64_t fs_base,
+	uint64_t gs_base,
+	uint64_t stack_base,
+	int mode);
+
 X64EMU_API x64emu_run_result x64emu_run_file(const char* path,
 	uint64_t entry_offset,
 	size_t max_instructions,
@@ -48,6 +63,15 @@ X64EMU_API x64emu_run_result x64emu_run_file(const char* path,
 	uint64_t fs_base,
 	uint64_t gs_base,
 	uint64_t stack_base);
+
+X64EMU_API x64emu_run_result x64emu_run_file_ex(const char* path,
+	uint64_t entry_offset,
+	size_t max_instructions,
+	int trace,
+	uint64_t fs_base,
+	uint64_t gs_base,
+	uint64_t stack_base,
+	int mode);
 
 typedef bool (*x64emu_read_fn)(void* user, uint64_t address, void* buffer, size_t length);
 typedef bool (*x64emu_write_fn)(void* user, uint64_t address, const void* buffer, size_t length);
@@ -60,6 +84,7 @@ typedef struct x64emu_cpu_state
 	uint64_t rflags;
 	uint64_t fs_base;
 	uint64_t gs_base;
+	uint32_t mode;      /* x64emu_mode, 0 = x64, 1 = x32 */
 } x64emu_cpu_state;
 
 typedef enum x64emu_stop_reason
@@ -110,6 +135,15 @@ namespace x64emu
 					std::uint64_t gs_base = 0,
 					std::uint64_t stack_base = 0x7FFF00000000ULL ) -> run_result;
 
+	X64EMU_API auto run_code_ex ( const std::uint8_t* code, std::size_t size,
+					std::uint64_t entry_offset,
+					std::size_t max_instructions,
+					bool trace,
+					std::uint64_t fs_base,
+					std::uint64_t gs_base,
+					std::uint64_t stack_base,
+					x64emu_mode mode ) -> run_result;
+
 	X64EMU_API auto run_file ( const char* path,
 					std::uint64_t entry_offset = 0,
 					std::size_t max_instructions = 100000,
@@ -117,6 +151,15 @@ namespace x64emu
 					std::uint64_t fs_base = 0,
 					std::uint64_t gs_base = 0,
 					std::uint64_t stack_base = 0x7FFF00000000ULL ) -> run_result;
+
+	X64EMU_API auto run_file_ex ( const char* path,
+					std::uint64_t entry_offset,
+					std::size_t max_instructions,
+					bool trace,
+					std::uint64_t fs_base,
+					std::uint64_t gs_base,
+					std::uint64_t stack_base,
+					x64emu_mode mode ) -> run_result;
 
 	X64EMU_API auto run_memory ( x64emu_read_fn read_fn, x64emu_write_fn write_fn, x64emu_step_fn step_fn,
 					void* user,

@@ -7,7 +7,8 @@
 
 ## What is it?
 
-`x64emu` is a small x64 emulator written in C++20 for Windows, made for learning.
+`x64emu` is a small x64 and x32 (32-bit x86) emulator written in C++20 for Windows,
+made for learning. The same library and the same CLI run both modes.
 It decodes and executes a subset of x64 instructions (general registers, flags,
 stack, SSE/AVX, control flow...) on a memory image given by read and write callbacks.
 
@@ -60,7 +61,8 @@ Options:
 | `--max <n>` | maximum number of instructions to run (default: 100000) |
 | `--fs-base <hex>` | initial FS segment base (default: 0) |
 | `--gs-base <hex>` | initial GS segment base (default: 0) |
-| `--stack-base <hex>` | stack base, 1 MiB (default: 7FFF00000000) |
+| `--stack-base <hex>` | stack base, 1 MiB (default: 7FFF00000000, x32: 20000000) |
+| `--x32` | run in 32-bit x86 mode (default: x64) |
 | `--trace` | print each instruction |
 
 Output: `ok=<0|1> rip=0x... rax=0x...`. The code stops when it returns to the
@@ -195,6 +197,40 @@ Callback rules:
 
 The final CPU state is always filled, including when the run stops on a fault.
 
+## 32-bit x86 mode (x32)
+
+There is one emulator for both modes. Set the mode to `X64EMU_MODE_X32` to run
+32-bit x86 code:
+
+- With the CLI: add `--x32`.
+- With `x64emu_run_memory`: set `initial.mode = X64EMU_MODE_X32`.
+- With `x64emu_run_code_ex` / `x64emu_run_file_ex` (C++: `x64emu::run_code_ex`
+  / `run_file_ex`): pass `X64EMU_MODE_X32` as `mode`.
+- `x64emu_run_code` and `x64emu_run_file` stay in x64 mode.
+
+```c
+/* mov eax, 42; inc eax; ret */
+const unsigned char code[] = { 0xB8, 0x2A, 0x00, 0x00, 0x00, 0x40, 0xC3 };
+
+x64emu_run_result r = x64emu_run_code_ex(code, sizeof( code ), 0, 100, 0, 0, 0, 0,
+    X64EMU_MODE_X32);
+/* r.ok == 1, r.rax == 43, r.rip == 0xDEADBEEF */
+```
+
+Differences from x64 mode:
+
+- Bytes `0x40` to `0x4F` are `inc` / `dec` of a 32-bit register, not REX prefixes.
+  Only the eight x86 registers and `eax..edi` are used.
+- Memory addresses are 32-bit and wrap at `0xFFFFFFFF`. `[disp32]` and
+  `[index * scale + disp32]` are absolute addresses.
+- `push`, `pop`, `call`, `ret`, `leave`, `enter`, `pushf` and `popf` use 4 bytes
+  and `esp` (2 bytes with the `0x66` prefix).
+- `loop` and `rep` use `ecx`. `jecxz` is the default for opcode `0xE3`.
+- `ret` sentinel for `run_code_ex` / `run_file_ex` is `0xDEADBEEF`.
+
+Limits in x32 mode: the `0x67` 16-bit addressing form is not implemented, and a
+few x86-only opcodes (`moffs` moves, `arpl`, ...) are still unsupported.
+
 ## Example tests and output
 
 ### CLI on a tiny program
@@ -304,6 +340,7 @@ tests\run_runtime_compare.bat
 ## Limits
 
 - Windows only.
+- Two modes: x64 (default) and x32 (32-bit x86).
 - Only a subset of instructions: many opcodes are not implemented.
 - The behavior is not guaranteed to match a real CPU on all edge cases.
 - No full support for exceptions, interrupts, system calls, and so on.

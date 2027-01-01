@@ -7,7 +7,7 @@
 static auto print_usage ( ) -> void
 {
 	std::printf (
-		"x64emu - x64 code emulator\n"
+		"x64emu - x64 / x32 code emulator\n"
 		"\n"
 		"Usage:\n"
 		"  x64emu <file> [options]\n"
@@ -18,7 +18,8 @@ static auto print_usage ( ) -> void
 		"  --max <n>       instruction budget (default: 100000)\n"
 		"  --fs-base <hex>    initial FS segment base (default: 0)\n"
 		"  --gs-base <hex>    initial GS segment base (default: 0)\n"
-		"  --stack-base <hex> stack region base, 1 MiB (default: 7FFF00000000)\n"
+		"  --stack-base <hex> stack region base, 1 MiB (default: 7FFF00000000, x32: 20000000)\n"
+		"  --x32           run in 32-bit x86 mode\n"
 		"  --trace         print each instruction\n" );
 }
 
@@ -43,6 +44,7 @@ auto main ( int argc, char** argv ) -> int
 	std::uint64_t gs_base = 0;
 	std::uint64_t stack_base = 0x7FFF00000000ULL;
 	bool trace = false;
+	bool x32 = false;
 
 	for ( int index = 1; index < argc; index++ )
 	{
@@ -70,6 +72,10 @@ auto main ( int argc, char** argv ) -> int
 		{
 			trace = true;
 		}
+		else if ( std::strcmp ( argv[ index ], "--x32" ) == 0 )
+		{
+			x32 = true;
+		}
 		else if ( argv[ index ][ 0 ] != '-' )
 		{
 			path = argv[ index ];
@@ -87,7 +93,8 @@ auto main ( int argc, char** argv ) -> int
 		return 1;
 	}
 
-	const auto result = x64emu::run_file ( path.c_str ( ), entry, max_instructions, trace, fs_base, gs_base, stack_base );
+	const auto result = x64emu::run_file_ex ( path.c_str ( ), entry, max_instructions, trace, fs_base, gs_base, stack_base,
+		x32 ? X64EMU_MODE_X32 : X64EMU_MODE_X64 );
 
 	std::printf ( "ok=%d rip=0x%llx rax=0x%llx\n",
 				  result.ok ? 1 : 0,

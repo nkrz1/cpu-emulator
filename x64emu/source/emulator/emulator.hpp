@@ -48,6 +48,7 @@ public:
 	auto get_memory ( ) -> memory_handler&;
 	auto get_memory ( ) const -> const memory_handler&;
 	auto set_debug ( bool value ) -> void;
+	auto set_mode ( bool is_32 ) -> void;
 	auto set_module_base ( std::uint64_t base ) -> void;
 	auto get_module_base ( ) const -> std::uint64_t;
 	auto set_call_trace_hook ( call_trace_fn fn ) -> void;
@@ -102,6 +103,12 @@ inline emulator::emulator ( memory_read_fn read_callback, memory_write_fn write_
 inline auto emulator::set_debug ( bool value ) -> void
 {
 	this->m_debug = value;
+}
+
+inline auto emulator::set_mode ( bool is_32 ) -> void
+{
+	this->m_cpu.is_32 = is_32;
+	this->m_decoder.set_32bit ( is_32 );
 }
 
 inline auto emulator::get_cpu ( ) -> cpu_state&
@@ -568,20 +575,31 @@ inline auto emulator::execute ( const instruction& instr ) -> bool
 
 		case instruction_type::ret:
 		{
+			const auto ss = static_cast< std::size_t > ( instr.stack_size );
 			auto rsp = this->m_cpu.read_gpr ( 4 );
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+			}
+
 			std::uint64_t return_address = 0;
 
-
-			if ( !this->m_memory.read ( rsp, &return_address, sizeof ( std::uint64_t ) ) )
+			if ( !this->m_memory.read ( rsp, &return_address, ss ) )
 			{
 				return false;
 			}
 
-			rsp += 8;
+			rsp += ss;
 
 			if ( instr.opcode == 0xC2 && instr.operand_count > 0 )
 			{
 				rsp += instr.operands[ 0 ].imm;
+			}
+
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+				return_address &= 0xFFFFFFFFULL;
 			}
 
 			this->m_cpu.write_gpr ( 4, rsp );
@@ -591,16 +609,27 @@ inline auto emulator::execute ( const instruction& instr ) -> bool
 
 		case instruction_type::leave:
 		{
+			const auto ss = static_cast< std::size_t > ( instr.stack_size );
 			auto rsp = this->m_cpu.read_gpr ( 5 );
 			std::uint64_t saved = 0;
 
-			if ( !this->m_memory.read ( rsp, &saved, sizeof ( std::uint64_t ) ) )
+			if ( !this->m_memory.read ( rsp, &saved, ss ) )
 			{
 				return false;
 			}
 
+			if ( instr.is_32 )
+			{
+				saved &= 0xFFFFFFFFULL;
+				rsp = ( rsp + ss ) & 0xFFFFFFFFULL;
+			}
+			else
+			{
+				rsp += ss;
+			}
+
 			this->m_cpu.write_gpr ( 5, saved );
-			this->m_cpu.write_gpr ( 4, rsp + 8 );
+			this->m_cpu.write_gpr ( 4, rsp );
 			return true;
 		}
 
@@ -3043,6 +3072,11 @@ inline auto emulator::step ( std::uint64_t address ) -> bool
 	{
 		this->m_cpu.instr = instr;
 		this->m_cpu.rip = address + instr.length;
+	}
+
+	if ( this->m_cpu.is_32 )
+	{
+		this->m_cpu.rip &= 0xFFFFFFFFULL;
 	}
 
 	return true;

@@ -203,7 +203,7 @@ namespace instructions
 			auto rcx = cpu.read_gpr ( 1 );
 			bool zero = false;
 
-			if ( instr.has_address_size )
+			if ( instr.is_32 || instr.has_address_size )
 			{
 				const auto ecx = static_cast< std::uint32_t > ( rcx ) - 1u;
 				rcx = ( rcx & ~0xFFFFFFFFULL ) | ecx;
@@ -262,7 +262,7 @@ namespace instructions
 			{
 
 				const auto address = cpu.calculate_memory_address ( instr.operands[ 0 ].mem, instr );
-				if ( !mem.read ( address, &target, sizeof ( std::uint64_t ) ) )
+				if ( !mem.read ( address, &target, static_cast< std::size_t > ( instr.operands[ 0 ].size ) ) )
 				{
 					return false;
 				}
@@ -272,12 +272,23 @@ namespace instructions
 				return false;
 			}
 
+			const auto ss = static_cast< std::size_t > ( instr.stack_size );
 			const auto return_address = instr.address + instr.length;
 
 			auto rsp = cpu.read_gpr ( 4 );
-			rsp -= 8;
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+			}
 
-			if ( !mem.write ( rsp, &return_address, sizeof ( std::uint64_t ) ) )
+			rsp -= ss;
+
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+			}
+
+			if ( !mem.write ( rsp, &return_address, ss ) )
 			{
 				return false;
 			}
@@ -293,10 +304,20 @@ namespace instructions
 	{
 		inline auto execute ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool
 		{
-			cpu.gpr[ 4 ] -= 8;
-			const auto rsp = cpu.gpr[ 4 ];
+			const auto ss = static_cast< std::size_t > ( instr.stack_size );
+			auto rsp = cpu.read_gpr ( 4 );
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+			}
+			rsp -= ss;
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+			}
+			cpu.write_gpr ( 4, rsp );
 			const auto flags = cpu.rflags;
-			return mem.write ( rsp, &flags, 8 );
+			return mem.write ( rsp, &flags, ss );
 		}
 	}
 
@@ -326,7 +347,7 @@ namespace instructions
 			{
 
 				const auto address = cpu.calculate_memory_address ( instr.operands[ 0 ].mem, instr );
-				if ( !mem.read ( address, &target, sizeof ( std::uint64_t ) ) )
+				if ( !mem.read ( address, &target, static_cast< std::size_t > ( instr.operands[ 0 ].size ) ) )
 				{
 					return false;
 				}

@@ -288,7 +288,7 @@ namespace instructions
 			else if ( src.type == operand_type::mem )
 			{
 				const auto address = cpu.calculate_memory_address ( src.mem, instr );
-				if ( !mem.read ( address, &value, sizeof ( std::uint64_t ) ) )
+				if ( !mem.read ( address, &value, static_cast< std::size_t > ( instr.stack_size ) ) )
 				{
 					return false;
 				}
@@ -298,10 +298,19 @@ namespace instructions
 				return false;
 			}
 
+			const auto ss = static_cast< std::size_t > ( instr.stack_size );
 			auto rsp = cpu.read_gpr ( 4 );
-			rsp -= 8;
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+			}
+			rsp -= ss;
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+			}
 
-			if ( !mem.write ( rsp, &value, sizeof ( std::uint64_t ) ) )
+			if ( !mem.write ( rsp, &value, ss ) )
 			{
 				return false;
 			}
@@ -328,15 +337,25 @@ namespace instructions
 				return false;
 			}
 
+			const auto ss = static_cast< std::size_t > ( instr.stack_size );
 			auto rsp = cpu.read_gpr ( 4 );
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+			}
 
 			std::uint64_t value = 0;
-			if ( !mem.read ( rsp, &value, sizeof ( std::uint64_t ) ) )
+			if ( !mem.read ( rsp, &value, ss ) )
 			{
 				return false;
 			}
 
-			rsp += 8;
+			rsp += ss;
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+				value &= 0xFFFFFFFFULL;
+			}
 			cpu.write_gpr ( 4, rsp );
 
 			if ( dst.type == operand_type::reg )
@@ -346,7 +365,7 @@ namespace instructions
 			else
 			{
 				const auto address = cpu.calculate_memory_address ( dst.mem, instr );
-				if ( !mem.write ( address, &value, sizeof ( std::uint64_t ) ) )
+				if ( !mem.write ( address, &value, ss ) )
 				{
 					return false;
 				}

@@ -293,6 +293,117 @@ static void test_null_rip(void)
     CHECK(res.cpu.rip == 0);
 }
 
+static void test_x32_inc_dec(void)
+{
+    /* 40 inc eax; 40 inc eax; 48 dec eax; c3 ret */
+    const unsigned char code[] = { 0x40, 0x40, 0x48, 0xC3 };
+    x64emu_cpu_state init;
+    x64emu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+    init.mode = X64EMU_MODE_X32;
+    init.gpr[0] = 41;
+
+    res = x64emu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 3, 100);
+
+    CHECK(res.ok == 1);
+    CHECK(res.reason == X64EMU_STOP_ADDRESS);
+    CHECK(res.executed == 3);
+    CHECK(res.cpu.gpr[0] == 42);
+}
+
+static void test_x32_push_pop(void)
+{
+    /* mov eax, 42; push eax; xor eax, eax; pop eax; ret */
+    const unsigned char code[] = {
+        0xB8, 0x2A, 0x00, 0x00, 0x00,
+        0x50,
+        0x31, 0xC0,
+        0x58,
+        0xC3
+    };
+    x64emu_cpu_state init;
+    x64emu_run_result2 res;
+    uint64_t slot;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+    init.mode = X64EMU_MODE_X32;
+    slot = (init.gpr[4] - 4) - STACK_BASE;
+
+    res = x64emu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 9, 100);
+
+    CHECK(res.ok == 1);
+    CHECK(res.executed == 4);
+    CHECK(res.cpu.gpr[0] == 0x2A);
+    CHECK(res.cpu.gpr[4] == init.gpr[4]);
+    CHECK(g_mem.stack[slot] == 0x2A);
+    CHECK(g_mem.stack[slot + 3] == 0x00);
+}
+
+static void test_x32_call_ret(void)
+{
+    /* call +6; nop; nop (stop); nop*4; mov eax, 7; ret */
+    const unsigned char code[] = {
+        0xE8, 0x06, 0x00, 0x00, 0x00,
+        0x90,
+        0x90,
+        0x90, 0x90, 0x90, 0x90,
+        0xB8, 0x07, 0x00, 0x00, 0x00,
+        0xC3
+    };
+    x64emu_cpu_state init;
+    x64emu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+    init.mode = X64EMU_MODE_X32;
+
+    res = x64emu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 6, 100);
+
+    CHECK(res.ok == 1);
+    CHECK(res.executed == 4);
+    CHECK(res.cpu.gpr[0] == 7);
+    CHECK(res.cpu.gpr[4] == init.gpr[4]);
+    CHECK(res.cpu.rip == CODE_BASE + 6);
+}
+
+static void test_x32_absolute_address(void)
+{
+    /* mov eax, [0x20000100]; ret */
+    const unsigned char code[] = { 0x8B, 0x05, 0x00, 0x01, 0x00, 0x20, 0xC3 };
+    x64emu_cpu_state init;
+    x64emu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    g_mem.stack[0x100] = 0x44;
+    g_mem.stack[0x101] = 0x33;
+    g_mem.stack[0x102] = 0x22;
+    g_mem.stack[0x103] = 0x11;
+    init_state(&init);
+    init.mode = X64EMU_MODE_X32;
+
+    res = x64emu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 6, 100);
+
+    CHECK(res.ok == 1);
+    CHECK(res.executed == 1);
+    CHECK(res.cpu.gpr[0] == 0x11223344);
+}
+
+static void test_x32_run_code_ex(void)
+{
+    /* mov eax, 42; inc eax; ret */
+    const unsigned char code[] = { 0xB8, 0x2A, 0x00, 0x00, 0x00, 0x40, 0xC3 };
+    x64emu_run_result res;
+
+    res = x64emu_run_code_ex(code, sizeof(code), 0, 100, 0, 0, 0, 0, X64EMU_MODE_X32);
+
+    CHECK(res.ok == 1);
+    CHECK(res.rax == 43);
+    CHECK(res.rip == 0xDEADBEEFULL);
+}
+
 int main(void)
 {
     test_stop_address();
@@ -305,6 +416,11 @@ int main(void)
     test_start_at_stop();
     test_zero_budget();
     test_null_rip();
+    test_x32_inc_dec();
+    test_x32_push_pop();
+    test_x32_call_ret();
+    test_x32_absolute_address();
+    test_x32_run_code_ex();
 
     printf("%d/%d checks passed\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;

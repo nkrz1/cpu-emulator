@@ -298,8 +298,11 @@ struct instruction
 	std::uint8_t length;
 	std::uint64_t address;
 
-	operand operands[ 3 ];
+	operand operands[ 4 ];
 	std::uint8_t operand_count;
+
+	bool is_32;
+	std::uint8_t stack_size;
 
 	bool has_rex;
 	std::uint8_t rex;
@@ -334,6 +337,7 @@ struct instruction
 	instruction ( )
 		: type ( instruction_type::unknown ), opcode ( 0 ), length ( 0 ), address ( 0 ),
 		operand_count ( 0 ),
+		is_32 ( false ), stack_size ( 8 ),
 		has_rex ( false ), rex ( 0 ),
 		has_operand_size ( false ), has_address_size ( false ),
 		has_lock ( false ), has_rep ( false ), has_repne ( false ),

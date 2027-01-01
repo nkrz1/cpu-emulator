@@ -391,7 +391,7 @@ namespace instructions
 				? -static_cast< std::int64_t >( elem )
 				: static_cast< std::int64_t >( elem );
 
-			const bool addr32 = instr.has_address_size;
+			const bool addr32 = instr.is_32 || instr.has_address_size;
 
 			auto read_index = [ & ] ( std::uint8_t reg ) -> std::uint64_t
 			{
@@ -524,7 +524,7 @@ namespace instructions
 
 			auto remaining = cpu.read_gpr ( 1 );
 
-			if ( instr.has_address_size )
+			if ( instr.is_32 || instr.has_address_size )
 			{
 				remaining &= 0xFFFFFFFFULL;
 			}
@@ -560,13 +560,23 @@ namespace instructions
 	{
 		inline auto execute ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool
 		{
+			const auto ss = static_cast< std::size_t > ( instr.stack_size );
 			auto rsp = cpu.read_gpr ( 4 );
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+			}
 			std::uint64_t value = 0;
-			if ( !mem.read ( rsp, &value, 8 ) )
+			if ( !mem.read ( rsp, &value, ss ) )
 			{
 				return false;
 			}
-			cpu.write_gpr ( 4, rsp + 8 );
+			rsp += ss;
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+			}
+			cpu.write_gpr ( 4, rsp );
 
 			cpu.set_flag ( cpu_state::flag_cf, ( value & ( 1ULL << 0 ) ) != 0 );
 			cpu.set_flag ( cpu_state::flag_pf, ( value & ( 1ULL << 2 ) ) != 0 );
@@ -583,7 +593,11 @@ namespace instructions
 	{
 		inline auto execute ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool
 		{
-			const auto addr = cpu.read_gpr ( 3 ) + ( cpu.read_gpr ( 0 ) & 0xFF );
+			auto addr = cpu.read_gpr ( 3 ) + ( cpu.read_gpr ( 0 ) & 0xFF );
+			if ( instr.is_32 )
+			{
+				addr &= 0xFFFFFFFFULL;
+			}
 			std::uint8_t value = 0;
 			if ( !mem.read ( addr, &value, 1 ) )
 			{
@@ -607,11 +621,20 @@ namespace instructions
 			const auto alloc = instr.operands[ 0 ].imm & 0xFFFF;
 			const auto level = static_cast< std::uint32_t > ( instr.operands[ 1 ].imm ) & 0x1F;
 
+			const auto ss = static_cast< std::size_t > ( instr.stack_size );
 			auto rsp = cpu.read_gpr ( 4 );
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+			}
 			auto push_value = [ & ] ( std::uint64_t v ) -> bool
 			{
-				rsp -= 8;
-				return mem.write ( rsp, &v, 8 );
+				rsp -= ss;
+				if ( instr.is_32 )
+				{
+					rsp &= 0xFFFFFFFFULL;
+				}
+				return mem.write ( rsp, &v, ss );
 			};
 
 			if ( !push_value ( cpu.read_gpr ( 5 ) ) )
@@ -626,9 +649,13 @@ namespace instructions
 				auto rbp = cpu.read_gpr ( 5 );
 				for ( std::uint32_t i = 1; i < level; i++ )
 				{
-					rbp -= 8;
+					rbp -= ss;
+					if ( instr.is_32 )
+					{
+						rbp &= 0xFFFFFFFFULL;
+					}
 					std::uint64_t v = 0;
-					if ( !mem.read ( rbp, &v, 8 ) )
+					if ( !mem.read ( rbp, &v, ss ) )
 					{
 						return false;
 					}
@@ -643,8 +670,14 @@ namespace instructions
 				}
 			}
 
+			rsp -= alloc;
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+			}
+
 			cpu.write_gpr ( 5, frame );
-			cpu.write_gpr ( 4, rsp - alloc );
+			cpu.write_gpr ( 4, rsp );
 			return true;
 		}
 	}

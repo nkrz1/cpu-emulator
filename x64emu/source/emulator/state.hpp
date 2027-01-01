@@ -18,6 +18,7 @@ public:
 	std::array< std::array< std::uint8_t, 32 >, 16 > ymm;
 	std::array< std::array< std::uint8_t, 16 >, 16 > ymm_hi;
 	std::uint64_t rflags;
+	bool is_32;
 
 	instruction instr;
 
@@ -50,7 +51,7 @@ public:
 };
 
 inline cpu_state::cpu_state ( )
-	: rip ( 0 ), fs_base ( 0 ), gs_base ( 0 ), rflags ( 0x202 )
+	: rip ( 0 ), fs_base ( 0 ), gs_base ( 0 ), rflags ( 0x202 ), is_32 ( false )
 {
 	this->gpr.fill ( 0 );
 
@@ -259,7 +260,7 @@ inline auto cpu_state::calculate_effective_address ( const memory_operand& mem, 
 
 	address += mem.displacement;
 
-	if ( instr.has_address_size )
+	if ( instr.is_32 || instr.has_address_size )
 	{
 		address &= 0xFFFFFFFFULL;
 	}

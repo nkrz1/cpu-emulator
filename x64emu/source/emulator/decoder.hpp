@@ -10,9 +10,13 @@ public:
 	decoder ( );
 	~decoder ( ) = default;
 
+	auto set_32bit ( bool value ) -> void;
 	auto decode ( const std::uint8_t* bytes, std::size_t max_length, instruction& instr ) -> bool;
 
 private:
+	auto stack_operand_size ( const instruction& instr ) const -> operand_size;
+
+	bool m_is_32;
 
 	auto decode_impl ( const std::uint8_t* bytes, std::size_t max_length, instruction& instr ) -> bool;
 
@@ -71,7 +75,23 @@ private:
 };
 
 inline decoder::decoder ( )
+	: m_is_32 ( false )
 { }
+
+inline auto decoder::set_32bit ( bool value ) -> void
+{
+	this->m_is_32 = value;
+}
+
+inline auto decoder::stack_operand_size ( const instruction& instr ) const -> operand_size
+{
+	if ( !this->m_is_32 )
+	{
+		return operand_size::qword;
+	}
+
+	return instr.has_operand_size ? operand_size::word : operand_size::dword;
+}
 
 inline auto decoder::parse_rex ( std::uint8_t byte, instruction& instr ) -> bool
 {
@@ -145,7 +165,7 @@ inline auto decoder::parse_prefixes ( const std::uint8_t* bytes, std::size_t& of
 			continue;
 		}
 
-		if ( this->parse_rex ( byte, instr ) )
+		if ( !this->m_is_32 && this->parse_rex ( byte, instr ) )
 		{
 			offset++;
 			continue;
@@ -287,7 +307,7 @@ inline auto decoder::parse_modrm ( const std::uint8_t* bytes, std::size_t& offse
 
 		if ( mod == 0x00 && rm == 0x05 )
 		{
-			op.mem.base = 16;
+			op.mem.base = this->m_is_32 ? 0xFF : 16;
 			op.mem.index = 0xFF;
 			op.mem.scale = 1;
 
@@ -566,6 +586,8 @@ inline auto decoder::decode_push_pop ( const std::uint8_t* bytes, std::size_t& o
 		return false;
 	}
 
+	instr.stack_size = static_cast< std::uint8_t > ( this->stack_operand_size ( instr ) );
+	instr.operands[ 0 ].size = this->stack_operand_size ( instr );
 	instr.length = static_cast< std::uint8_t >( offset );
 	return true;
 }
@@ -1376,6 +1398,7 @@ inline auto decoder::decode_ret ( const std::uint8_t* bytes, std::size_t& offset
 		instr.operand_count = 1;
 	}
 
+	instr.stack_size = static_cast< std::uint8_t > ( this->stack_operand_size ( instr ) );
 	instr.length = static_cast< std::uint8_t >( offset );
 	return true;
 }
@@ -1429,6 +1452,7 @@ inline auto decoder::decode_call ( const std::uint8_t* bytes, std::size_t& offse
 		instr.operands[ 0 ].type = operand_type::imm;
 		instr.operands[ 0 ].imm = static_cast< std::int64_t >( rel32 );
 		instr.operand_count = 1;
+		instr.stack_size = static_cast< std::uint8_t > ( this->stack_operand_size ( instr ) );
 
 		instr.length = static_cast< std::uint8_t >( offset );
 		return true;
@@ -1449,7 +1473,8 @@ inline auto decoder::decode_call ( const std::uint8_t* bytes, std::size_t& offse
 		}
 
 		instr.operands[ 0 ] = rm_operand;
-		instr.operands[ 0 ].size = operand_size::qword;
+		instr.operands[ 0 ].size = this->stack_operand_size ( instr );
+		instr.stack_size = static_cast< std::uint8_t > ( this->stack_operand_size ( instr ) );
 		instr.operand_count = 1;
 
 		instr.length = static_cast< std::uint8_t >( offset );
@@ -1501,7 +1526,7 @@ inline auto decoder::decode_jmp ( const std::uint8_t* bytes, std::size_t& offset
 		}
 
 		instr.operands[ 0 ] = rm_operand;
-		instr.operands[ 0 ].size = operand_size::qword;
+		instr.operands[ 0 ].size = this->stack_operand_size ( instr );
 		instr.operand_count = 1;
 		instr.length = static_cast< std::uint8_t >( offset );
 		return true;
@@ -6006,6 +6031,7 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 
 	std::size_t offset = 0;
 	instr = instruction ( );
+	instr.is_32 = this->m_is_32;
 
 	this->parse_prefixes ( bytes, offset, instr );
 
@@ -6332,6 +6358,25 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 			return true;
 		}
 
+		case 0x40: case 0x41: case 0x42: case 0x43:
+		case 0x44: case 0x45: case 0x46: case 0x47:
+		case 0x48: case 0x49: case 0x4A: case 0x4B:
+		case 0x4C: case 0x4D: case 0x4E: case 0x4F:
+		{
+			if ( !instr.is_32 )
+			{
+				return false;
+			}
+
+			instr.type = ( instr.opcode < 0x48 ) ? instruction_type::inc : instruction_type::dec;
+			instr.operands[ 0 ].type = operand_type::reg;
+			instr.operands[ 0 ].reg = instr.opcode & 0x07;
+			instr.operands[ 0 ].size = instr.has_operand_size ? operand_size::word : operand_size::dword;
+			instr.operand_count = 1;
+			instr.length = static_cast< std::uint8_t >( offset );
+			return true;
+		}
+
 		case 0x50: case 0x51: case 0x52: case 0x53:
 		case 0x54: case 0x55: case 0x56: case 0x57:
 		case 0x58: case 0x59: case 0x5A: case 0x5B:
@@ -6370,7 +6415,8 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 		{
 			instr.type = instruction_type::push;
 			instr.operands[ 0 ].type = operand_type::imm;
-			instr.operands[ 0 ].size = operand_size::qword;
+			instr.operands[ 0 ].size = this->stack_operand_size ( instr );
+			instr.stack_size = static_cast< std::uint8_t > ( this->stack_operand_size ( instr ) );
 			instr.operands[ 0 ].imm = static_cast< std::uint64_t >( static_cast< std::int64_t >( static_cast< std::int8_t >( bytes[ offset++ ] ) ) );
 			instr.operand_count = 1;
 			instr.length = static_cast< std::uint8_t >( offset );
@@ -6381,7 +6427,8 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 		{
 			instr.type = instruction_type::push;
 			instr.operands[ 0 ].type = operand_type::imm;
-			instr.operands[ 0 ].size = operand_size::qword;
+			instr.operands[ 0 ].size = this->stack_operand_size ( instr );
+			instr.stack_size = static_cast< std::uint8_t > ( this->stack_operand_size ( instr ) );
 			std::int32_t imm32 = 0;
 			std::memcpy ( &imm32, &bytes[ offset ], 4 );
 			offset += 4;
@@ -6395,6 +6442,7 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 		{
 			instr.type = instruction_type::leave;
 			instr.operand_count = 0;
+			instr.stack_size = static_cast< std::uint8_t > ( this->stack_operand_size ( instr ) );
 			instr.length = static_cast< std::uint8_t >( offset );
 			return true;
 		}
@@ -6510,6 +6558,7 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 		{
 			instr.type = instruction_type::pushfq;
 			instr.operand_count = 0;
+			instr.stack_size = static_cast< std::uint8_t > ( this->stack_operand_size ( instr ) );
 			instr.length = static_cast< std::uint8_t >( offset );
 			return true;
 		}
@@ -6518,6 +6567,7 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 		{
 			instr.type = instruction_type::popfq;
 			instr.operand_count = 0;
+			instr.stack_size = static_cast< std::uint8_t > ( this->stack_operand_size ( instr ) );
 			instr.length = static_cast< std::uint8_t >( offset );
 			return true;
 		}
@@ -6538,6 +6588,7 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 			}
 
 			instr.type = instruction_type::enter;
+			instr.stack_size = static_cast< std::uint8_t > ( this->stack_operand_size ( instr ) );
 			instr.operands[ 0 ].type = operand_type::imm;
 			instr.operands[ 0 ].imm = static_cast< std::uint64_t > ( bytes[ offset ] ) |
 				( static_cast< std::uint64_t > ( bytes[ offset + 1 ] ) << 8 );
@@ -6729,7 +6780,9 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 		{
 			instr.type = instruction_type::xchg;
 
-			const auto op_size = instr.has_operand_size ? operand_size::word : operand_size::qword;
+			const auto op_size = instr.is_32
+				? ( instr.has_operand_size ? operand_size::word : operand_size::dword )
+				: ( instr.has_operand_size ? operand_size::word : operand_size::qword );
 
 			instr.operands[ 0 ].type = operand_type::reg;
 			instr.operands[ 0 ].reg = 0;
@@ -6760,7 +6813,8 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 
 			instr.type = instruction_type::pop;
 			instr.operands[ 0 ] = rm_operand;
-			instr.operands[ 0 ].size = operand_size::qword;
+			instr.operands[ 0 ].size = this->stack_operand_size ( instr );
+			instr.stack_size = static_cast< std::uint8_t > ( this->stack_operand_size ( instr ) );
 			instr.operand_count = 1;
 			instr.length = static_cast< std::uint8_t >( offset );
 			return true;
@@ -6789,7 +6843,9 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 
 		case 0xE3:
 		{
-			instr.type = instr.has_address_size ? instruction_type::jecxz : instruction_type::jrcxz;
+			instr.type = instr.is_32
+				? ( instr.has_address_size ? instruction_type::jcxz : instruction_type::jecxz )
+				: ( instr.has_address_size ? instruction_type::jecxz : instruction_type::jrcxz );
 
 			const auto rel8 = static_cast< std::int8_t >( bytes[ offset++ ] );
 
@@ -6882,7 +6938,8 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 
 				instr.type = instruction_type::push;
 				instr.operands[ 0 ] = rm_operand;
-				instr.operands[ 0 ].size = operand_size::qword;
+				instr.operands[ 0 ].size = this->stack_operand_size ( instr );
+				instr.stack_size = static_cast< std::uint8_t > ( this->stack_operand_size ( instr ) );
 				instr.operand_count = 1;
 				instr.length = static_cast< std::uint8_t >( offset );
 				return true;
