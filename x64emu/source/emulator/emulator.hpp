@@ -21,10 +21,21 @@ using external_call_fn = std::function< bool ( std::uint64_t address, cpu_state&
 
 inline external_call_fn g_external_call_handler;
 
+inline auto clear_external_call_handler ( ) -> void
+{
+	g_external_call_handler = nullptr;
+}
+
+inline auto has_external_call_handler ( ) -> bool
+{
+	return static_cast< bool > ( g_external_call_handler );
+}
+
 class emulator
 {
 public:
 	using call_trace_fn = std::function< void ( std::uint64_t target, std::uint64_t call_site ) >;
+	using step_hook_fn = std::function< void ( std::uint64_t rip, const std::uint8_t* bytes, std::uint8_t length, std::uint32_t type ) >;
 
 	emulator ( memory_read_fn read_callback, memory_write_fn write_callback );
 	~emulator ( ) = default;
@@ -40,6 +51,7 @@ public:
 	auto set_module_base ( std::uint64_t base ) -> void;
 	auto get_module_base ( ) const -> std::uint64_t;
 	auto set_call_trace_hook ( call_trace_fn fn ) -> void;
+	auto set_step_hook ( step_hook_fn fn ) -> void;
 
 private:
 	auto execute ( const instruction& instr ) -> bool;
@@ -76,6 +88,7 @@ private:
 	bool m_should_stop;
 	bool m_debug;
 	call_trace_fn m_call_trace_hook;
+	step_hook_fn m_step_hook;
 	std::array< trace_entry, trace_capacity > m_trace;
 	std::size_t m_trace_head;
 	std::size_t m_trace_count;
@@ -124,6 +137,11 @@ inline auto emulator::get_module_base ( ) const -> std::uint64_t
 inline auto emulator::set_call_trace_hook ( call_trace_fn fn ) -> void
 {
 	this->m_call_trace_hook = std::move ( fn );
+}
+
+inline auto emulator::set_step_hook ( step_hook_fn fn ) -> void
+{
+	this->m_step_hook = std::move ( fn );
 }
 
 inline auto emulator::reset ( ) -> void
@@ -2923,7 +2941,7 @@ inline auto emulator::execute ( const instruction& instr ) -> bool
 
 		default:
 		{
-			std::printf ( "[emu] unhandled type=%d\n", static_cast< int >( instr.type ) );
+			this->log ( "[emu] unhandled type=%d\n", static_cast< int > ( instr.type ) );
 			return false;
 		}
 	}
@@ -2980,6 +2998,7 @@ inline auto emulator::step ( std::uint64_t address ) -> bool
 
 	if ( !this->execute ( instr ) )
 	{
+		this->m_cpu.rip = address;
 		this->log ( "[emu] FAIL execute rip=0x%llx (ida: 0x%llx) type=%d bytes=%02x %02x %02x %02x %02x %02x %02x %02x fault_addr=0x%llx (%s)\n",
 					  static_cast< unsigned long long > ( address ),
 					  static_cast< unsigned long long > ( 0x180000000 + address - this->m_base ),
@@ -3014,6 +3033,11 @@ inline auto emulator::step ( std::uint64_t address ) -> bool
 	}
 
 	this->push_trace ( address, instruction_bytes, instr.length, static_cast< std::uint16_t > ( instr.type ) );
+
+	if ( this->m_step_hook )
+	{
+		this->m_step_hook ( address, instruction_bytes, instr.length, static_cast< std::uint32_t > ( instr.type ) );
+	}
 
 	if ( !this->is_control_flow_instruction ( instr.type ) )
 	{

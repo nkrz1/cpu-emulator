@@ -107,6 +107,94 @@ examples\build.bat
 
 Each example checks that `rax == 42` and returns 0 when it is true.
 
+## Run on a memory given by callbacks
+
+`x64emu_run_memory` executes with a memory supplied by your own callbacks. It gives
+the complete initial CPU state and returns a detailed stop reason. The C++ version
+is `x64emu::run_memory`.
+
+```c
+#include "x64emu.h"
+#include <string.h>
+
+typedef struct
+{
+    uint8_t code[ 64 ];
+    uint8_t stack[ 4096 ];
+} memory_t;
+
+static bool read_mem(void* user, uint64_t address, void* buffer, size_t length)
+{
+    memory_t* mem = (memory_t*)user;
+
+    if ( address >= 0x10000000ULL && address + length <= 0x10000000ULL + sizeof( mem->code ) )
+    {
+        memcpy( buffer, mem->code + ( address - 0x10000000ULL ), length );
+        return true;
+    }
+
+    if ( address >= 0x20000000ULL && address + length <= 0x20000000ULL + sizeof( mem->stack ) )
+    {
+        memcpy( buffer, mem->stack + ( address - 0x20000000ULL ), length );
+        return true;
+    }
+
+    return false;
+}
+
+static bool write_mem(void* user, uint64_t address, const void* buffer, size_t length)
+{
+    memory_t* mem = (memory_t*)user;
+
+    if ( address >= 0x20000000ULL && address + length <= 0x20000000ULL + sizeof( mem->stack ) )
+    {
+        memcpy( mem->stack + ( address - 0x20000000ULL ), buffer, length );
+        return true;
+    }
+
+    return false;
+}
+
+int main(void)
+{
+    memory_t mem;
+    memset( &mem, 0, sizeof( mem ) );
+
+    /* mov eax, 42; ret */
+    const uint8_t code[] = { 0xB8, 0x2A, 0x00, 0x00, 0x00, 0xC3 };
+    memcpy( mem.code, code, sizeof( code ) );
+
+    x64emu_cpu_state init;
+    memset( &init, 0, sizeof( init ) );
+    init.rip = 0x10000000ULL;
+    init.rflags = 0x202;
+    init.gpr[ 4 ] = 0x20000800ULL; /* rsp */
+
+    /* Stop before the ret at 0x10000005. */
+    x64emu_run_result2 r = x64emu_run_memory( read_mem, write_mem, NULL, &mem,
+        &init, 0x10000005ULL, 1000 );
+
+    return ( r.ok == 1 && r.reason == X64EMU_STOP_ADDRESS &&
+             r.executed == 1 && r.cpu.gpr[ 0 ] == 42 ) ? 0 : 1;
+}
+```
+
+Callback rules:
+
+- `read_fn` and `write_fn` return `false` to refuse an access. The run stops with
+  `X64EMU_STOP_MEMORY`; `fault_address` and `fault_is_write` describe the access.
+- `step_fn` is optional. It is called once for each executed instruction with its
+  `rip`, bytes, length and instruction type.
+- `stop_address` is never executed. If `initial->rip == stop_address`, the run
+  executes 0 instructions and returns `ok = 1`.
+- `max_instructions == 0` executes 0 instructions and returns `X64EMU_STOP_BUDGET`.
+- `initial` gives all registers and segment bases. `rsp` is not changed.
+  XMM/YMM registers start at zero.
+- Stop reasons: `X64EMU_STOP_ADDRESS`, `X64EMU_STOP_BUDGET`, `X64EMU_STOP_FAULT`,
+  `X64EMU_STOP_MEMORY`, `X64EMU_STOP_NULL_RIP`.
+
+The final CPU state is always filled, including when the run stops on a fault.
+
 ## Example tests and output
 
 ### CLI on a tiny program
@@ -203,6 +291,9 @@ You can run the included tests like this:
 ```powershell
 # CLI tests (each test is a small x64 program in hex with the expected rax value)
 powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1
+
+# C API tests for x64emu_run_memory (use bin/x64emu-lib.lib)
+powershell -ExecutionPolicy Bypass -File tests\run_api_tests.ps1
 ```
 
 ```bat

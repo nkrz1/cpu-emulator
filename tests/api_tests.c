@@ -1,0 +1,311 @@
+#include "x64emu.h"
+#include <stdio.h>
+#include <string.h>
+
+#define CODE_BASE  0x10000000ULL
+#define CODE_SIZE  0x1000
+#define STACK_BASE 0x20000000ULL
+#define STACK_SIZE 0x10000
+
+typedef struct mem_ctx
+{
+    unsigned char code[CODE_SIZE];
+    unsigned char stack[STACK_SIZE];
+    int deny_writes;
+    unsigned long long write_count;
+    unsigned long long stack_read_count;
+} mem_ctx;
+
+typedef struct step_ctx
+{
+    uint64_t rips[64];
+    uint8_t lengths[64];
+    uint32_t types[64];
+    int count;
+} step_ctx;
+
+static int failures = 0;
+static int checks = 0;
+
+#define CHECK(cond) do { checks++; if (!(cond)) { failures++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+
+static mem_ctx g_mem;
+static step_ctx g_steps;
+
+static bool read_fn(void* user, uint64_t address, void* buffer, size_t length)
+{
+    (void)user;
+    if (address >= CODE_BASE && address + length <= CODE_BASE + CODE_SIZE)
+    {
+        memcpy(buffer, g_mem.code + (size_t)(address - CODE_BASE), length);
+        return true;
+    }
+    if (address >= STACK_BASE && address + length <= STACK_BASE + STACK_SIZE)
+    {
+        memcpy(buffer, g_mem.stack + (size_t)(address - STACK_BASE), length);
+        g_mem.stack_read_count++;
+        return true;
+    }
+    return false;
+}
+
+static bool write_fn(void* user, uint64_t address, const void* buffer, size_t length)
+{
+    (void)user;
+    if (g_mem.deny_writes)
+    {
+        return false;
+    }
+    if (address >= STACK_BASE && address + length <= STACK_BASE + STACK_SIZE)
+    {
+        memcpy(g_mem.stack + (size_t)(address - STACK_BASE), buffer, length);
+        g_mem.write_count++;
+        return true;
+    }
+    return false;
+}
+
+static void step_fn(void* user, uint64_t rip, const uint8_t* bytes, uint8_t length, uint32_t type)
+{
+    step_ctx* ctx = (step_ctx*)user;
+    (void)bytes;
+    if (ctx->count < 64)
+    {
+        ctx->rips[ctx->count] = rip;
+        ctx->lengths[ctx->count] = length;
+        ctx->types[ctx->count] = type;
+    }
+    ctx->count++;
+}
+
+static void init_state(x64emu_cpu_state* state)
+{
+    memset(state, 0, sizeof(*state));
+    state->rip = CODE_BASE;
+    state->rflags = 0x202;
+    state->gpr[4] = STACK_BASE + STACK_SIZE / 2;
+}
+
+static void reset_ctx(const unsigned char* code, size_t length)
+{
+    memset(&g_mem, 0, sizeof(g_mem));
+    memset(&g_steps, 0, sizeof(g_steps));
+    if (length > 0)
+    {
+        memcpy(g_mem.code, code, length);
+    }
+}
+
+static void test_stop_address(void)
+{
+    const unsigned char code[] = { 0xB8, 0x2A, 0x00, 0x00, 0x00, 0xC3 };
+    x64emu_cpu_state init;
+    x64emu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+
+    res = x64emu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 5, 100);
+
+    CHECK(res.ok == 1);
+    CHECK(res.reason == X64EMU_STOP_ADDRESS);
+    CHECK(res.executed == 1);
+    CHECK(res.cpu.gpr[0] == 42);
+    CHECK(res.cpu.rip == CODE_BASE + 5);
+}
+
+static void test_initial_state(void)
+{
+    const unsigned char code[] = { 0x48, 0x89, 0xC8, 0xC3 };
+    x64emu_cpu_state init;
+    x64emu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+    init.gpr[1] = 0x1234;
+
+    res = x64emu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 3, 100);
+
+    CHECK(res.ok == 1);
+    CHECK(res.reason == X64EMU_STOP_ADDRESS);
+    CHECK(res.executed == 1);
+    CHECK(res.cpu.gpr[0] == 0x1234);
+}
+
+static void test_budget(void)
+{
+    const unsigned char code[] = { 0xEB, 0xFE };
+    x64emu_cpu_state init;
+    x64emu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+
+    res = x64emu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, 0, 100);
+
+    CHECK(res.ok == 0);
+    CHECK(res.reason == X64EMU_STOP_BUDGET);
+    CHECK(res.executed == 100);
+}
+
+static void test_memory_callbacks(void)
+{
+    const unsigned char code[] = {
+        0x48, 0xC7, 0xC0, 0x42, 0x00, 0x00, 0x00,
+        0x48, 0x89, 0x44, 0x24, 0xF8,
+        0x48, 0x31, 0xC0,
+        0x48, 0x8B, 0x44, 0x24, 0xF8,
+        0xC3
+    };
+    x64emu_cpu_state init;
+    x64emu_run_result2 res;
+    uint64_t slot;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+    slot = (init.gpr[4] - 8) - STACK_BASE;
+
+    res = x64emu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 20, 100);
+
+    CHECK(res.ok == 1);
+    CHECK(res.executed == 4);
+    CHECK(res.cpu.gpr[0] == 0x42);
+    CHECK(g_mem.write_count > 0);
+    CHECK(g_mem.stack_read_count > 0);
+    CHECK(g_mem.stack[slot] == 0x42);
+    CHECK(g_mem.stack[slot + 7] == 0x00);
+}
+
+static void test_write_failure(void)
+{
+    const unsigned char code[] = { 0x48, 0x89, 0x44, 0x24, 0xF8, 0xC3 };
+    x64emu_cpu_state init;
+    x64emu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    g_mem.deny_writes = 1;
+    init_state(&init);
+
+    res = x64emu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 5, 100);
+
+    CHECK(res.ok == 0);
+    CHECK(res.reason == X64EMU_STOP_MEMORY);
+    CHECK(res.fault_is_write == 1);
+    CHECK(res.fault_address == init.gpr[4] - 8);
+    CHECK(res.executed == 0);
+    CHECK(res.cpu.rip == CODE_BASE);
+}
+
+static void test_step_hook(void)
+{
+    const unsigned char code[] = {
+        0xB8, 0x2A, 0x00, 0x00, 0x00,
+        0xB9, 0x07, 0x00, 0x00, 0x00,
+        0x90,
+        0xC3
+    };
+    x64emu_cpu_state init;
+    x64emu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+
+    res = x64emu_run_memory(read_fn, write_fn, step_fn, &g_steps, &init, CODE_BASE + 11, 100);
+
+    CHECK(res.ok == 1);
+    CHECK(res.executed == 3);
+    CHECK(g_steps.count == 3);
+    CHECK(g_steps.rips[0] == CODE_BASE);
+    CHECK(g_steps.rips[1] == CODE_BASE + 5);
+    CHECK(g_steps.rips[2] == CODE_BASE + 10);
+    CHECK(g_steps.lengths[0] == 5);
+    CHECK(g_steps.lengths[1] == 5);
+    CHECK(g_steps.lengths[2] == 1);
+}
+
+static void test_ud2_fault(void)
+{
+    const unsigned char code[] = { 0x0F, 0x0B };
+    x64emu_cpu_state init;
+    x64emu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+
+    res = x64emu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 10, 100);
+
+    CHECK(res.ok == 0);
+    CHECK(res.reason == X64EMU_STOP_FAULT);
+    CHECK(res.executed == 0);
+    CHECK(res.cpu.rip == CODE_BASE);
+}
+
+static void test_start_at_stop(void)
+{
+    const unsigned char code[] = { 0x90, 0xC3 };
+    x64emu_cpu_state init;
+    x64emu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+    init.rip = CODE_BASE + 1;
+
+    res = x64emu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 1, 100);
+
+    CHECK(res.ok == 1);
+    CHECK(res.reason == X64EMU_STOP_ADDRESS);
+    CHECK(res.executed == 0);
+    CHECK(res.cpu.rip == CODE_BASE + 1);
+}
+
+static void test_zero_budget(void)
+{
+    const unsigned char code[] = { 0x90, 0xC3 };
+    x64emu_cpu_state init;
+    x64emu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+
+    res = x64emu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 1, 0);
+
+    CHECK(res.ok == 0);
+    CHECK(res.reason == X64EMU_STOP_BUDGET);
+    CHECK(res.executed == 0);
+    CHECK(res.cpu.rip == CODE_BASE);
+}
+
+static void test_null_rip(void)
+{
+    const unsigned char code[] = { 0x90, 0xC3 };
+    x64emu_cpu_state init;
+    x64emu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+    init.rip = 0;
+
+    res = x64emu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 1, 10);
+
+    CHECK(res.ok == 0);
+    CHECK(res.reason == X64EMU_STOP_NULL_RIP);
+    CHECK(res.executed == 0);
+    CHECK(res.cpu.rip == 0);
+}
+
+int main(void)
+{
+    test_stop_address();
+    test_initial_state();
+    test_budget();
+    test_memory_callbacks();
+    test_write_failure();
+    test_step_hook();
+    test_ud2_fault();
+    test_start_at_stop();
+    test_zero_budget();
+    test_null_rip();
+
+    printf("%d/%d checks passed\n", checks - failures, checks);
+    return failures == 0 ? 0 : 1;
+}

@@ -27,6 +27,7 @@ public:
 
 	auto get_last_fault_address ( ) const -> std::uint64_t;
 	auto get_last_fault_was_write ( ) const -> bool;
+	auto has_last_fault ( ) const -> bool;
 	auto clear_fault ( ) const -> void;
 
 private:
@@ -35,6 +36,7 @@ private:
 
 	mutable std::uint64_t m_last_fault_address = 0;
 	mutable bool m_last_fault_was_write = false;
+	mutable bool m_last_fault_valid = false;
 };
 
 inline memory_handler::memory_handler ( memory_read_fn read_callback, memory_write_fn write_callback )
@@ -47,6 +49,7 @@ inline auto memory_handler::read ( std::uint64_t address, void* buffer, std::siz
 	{
 		this->m_last_fault_address = address;
 		this->m_last_fault_was_write = false;
+		this->m_last_fault_valid = true;
 		return false;
 	}
 
@@ -67,6 +70,7 @@ inline auto memory_handler::write ( std::uint64_t address, const void* buffer, s
 	{
 		this->m_last_fault_address = address;
 		this->m_last_fault_was_write = true;
+		this->m_last_fault_valid = true;
 		return false;
 	}
 
@@ -83,10 +87,16 @@ inline auto memory_handler::get_last_fault_was_write ( ) const -> bool
 	return this->m_last_fault_was_write;
 }
 
+inline auto memory_handler::has_last_fault ( ) const -> bool
+{
+	return this->m_last_fault_valid;
+}
+
 inline auto memory_handler::clear_fault ( ) const -> void
 {
 	this->m_last_fault_address = 0;
 	this->m_last_fault_was_write = false;
+	this->m_last_fault_valid = false;
 }
 
 template< typename T >

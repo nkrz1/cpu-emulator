@@ -58,6 +58,16 @@ inline cpu_state::cpu_state ( )
 	{
 		xmm_reg.fill ( 0 );
 	}
+
+	for ( auto& ymm_reg : this->ymm )
+	{
+		ymm_reg.fill ( 0 );
+	}
+
+	for ( auto& hi : this->ymm_hi )
+	{
+		hi.fill ( 0 );
+	}
 }
 
 inline auto cpu_state::get_flag ( std::uint8_t bit ) const -> bool
@@ -285,6 +295,11 @@ inline auto cpu_state::reset ( ) -> void
 	for ( auto& xmm_reg : this->xmm )
 	{
 		xmm_reg.fill ( 0 );
+	}
+
+	for ( auto& ymm_reg : this->ymm )
+	{
+		ymm_reg.fill ( 0 );
 	}
 
 	for ( auto& hi : this->ymm_hi )

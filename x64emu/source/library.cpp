@@ -135,6 +135,149 @@ namespace x64emu
 
 		return run_code ( image.data ( ), image.size ( ), entry_offset, max_instructions, trace, fs_base, gs_base, stack_base );
 	}
+
+	auto run_memory ( x64emu_read_fn read_fn, x64emu_write_fn write_fn, x64emu_step_fn step_fn,
+					void* user,
+					const x64emu_cpu_state* initial,
+					std::uint64_t stop_address,
+					std::size_t max_instructions ) -> x64emu_run_result2
+	{
+		x64emu_run_result2 out{ };
+
+		try
+		{
+			if ( initial == nullptr )
+			{
+				out.reason = X64EMU_STOP_FAULT;
+				return out;
+			}
+
+			const x64emu_cpu_state init = *initial;
+
+			auto read_callback = [ & ] ( std::uint64_t address, void* buffer, std::size_t length ) -> bool
+			{
+				if ( read_fn == nullptr )
+				{
+					return false;
+				}
+
+				return read_fn ( user, address, buffer, length );
+			};
+
+			auto write_callback = [ & ] ( std::uint64_t address, const void* buffer, std::size_t length ) -> bool
+			{
+				if ( write_fn == nullptr )
+				{
+					return false;
+				}
+
+				return write_fn ( user, address, buffer, length );
+			};
+
+			emulator cpu ( read_callback, write_callback );
+			cpu.set_debug ( false );
+			cpu.set_module_base ( init.rip );
+
+			if ( step_fn != nullptr )
+			{
+				cpu.set_step_hook ( [ step_fn, user ] ( std::uint64_t rip, const std::uint8_t* bytes, std::uint8_t length, std::uint32_t type ) -> void
+				{
+					step_fn ( user, rip, bytes, length, type );
+				} );
+			}
+
+			auto& state = cpu.get_cpu ( );
+			state.reset ( );
+
+			for ( std::size_t i = 0; i < 16; i++ )
+			{
+				state.gpr[ i ] = init.gpr[ i ];
+			}
+
+			state.rip = init.rip;
+			state.rflags = init.rflags;
+			state.fs_base = init.fs_base;
+			state.gs_base = init.gs_base;
+
+			auto snapshot = [ & ] ( )
+			{
+				for ( std::size_t i = 0; i < 16; i++ )
+				{
+					out.cpu.gpr[ i ] = state.gpr[ i ];
+				}
+
+				out.cpu.rip = state.rip;
+				out.cpu.rflags = state.rflags;
+				out.cpu.fs_base = state.fs_base;
+				out.cpu.gs_base = state.gs_base;
+			};
+
+			std::uint64_t executed = 0;
+			bool stopped = false;
+
+			if ( state.rip == stop_address )
+			{
+				out.ok = 1;
+				out.reason = X64EMU_STOP_ADDRESS;
+				stopped = true;
+			}
+			else if ( max_instructions == 0 )
+			{
+				out.reason = X64EMU_STOP_BUDGET;
+				stopped = true;
+			}
+
+			while ( !stopped )
+			{
+				if ( state.rip == stop_address )
+				{
+					out.ok = 1;
+					out.reason = X64EMU_STOP_ADDRESS;
+					break;
+				}
+
+				if ( state.rip == 0 )
+				{
+					out.reason = X64EMU_STOP_NULL_RIP;
+					break;
+				}
+
+				if ( executed >= max_instructions )
+				{
+					out.reason = X64EMU_STOP_BUDGET;
+					break;
+				}
+
+				if ( !cpu.step ( state.rip ) )
+				{
+					if ( cpu.get_memory ( ).has_last_fault ( ) )
+					{
+						out.reason = X64EMU_STOP_MEMORY;
+						out.fault_address = cpu.get_memory ( ).get_last_fault_address ( );
+						out.fault_is_write = cpu.get_memory ( ).get_last_fault_was_write ( ) ? 1 : 0;
+					}
+					else
+					{
+						out.reason = X64EMU_STOP_FAULT;
+					}
+
+					break;
+				}
+
+				executed++;
+			}
+
+			out.executed = executed;
+			snapshot ( );
+			return out;
+		}
+		catch ( ... )
+		{
+			out.ok = 0;
+			out.reason = X64EMU_STOP_FAULT;
+			return out;
+		}
+	}
 }
 
 extern "C"
@@ -168,5 +311,24 @@ extern "C"
 		const auto result = x64emu::run_file ( path, entry_offset, max_instructions,
 				trace != 0, fs_base, gs_base, stack_base );
 		return { result.ok ? 1 : 0, result.rip, result.rax };
+	}
+
+	auto x64emu_run_memory ( x64emu_read_fn read_fn, x64emu_write_fn write_fn, x64emu_step_fn step_fn,
+						 void* user,
+						 const x64emu_cpu_state* initial,
+						 uint64_t stop_address,
+						 size_t max_instructions ) -> x64emu_run_result2
+	{
+		try
+		{
+			return x64emu::run_memory ( read_fn, write_fn, step_fn, user, initial, stop_address, max_instructions );
+		}
+		catch ( ... )
+		{
+			x64emu_run_result2 out{ };
+			out.ok = 0;
+			out.reason = X64EMU_STOP_FAULT;
+			return out;
+		}
 	}
 }
