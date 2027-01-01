@@ -1,0 +1,8 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="cpuemu_lib/cpuemu_lib.vcxproj" Id="6b8e2a3c-9d61-4f5a-bd1e-3f0a7c2e9d14" />
+  <Project Path="cpuemu/cpuemu.vcxproj" Id="fcfa0477-8a28-44d5-9657-67d0d4587839" />
+</Solution>

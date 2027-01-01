@@ -1,4 +1,4 @@
-#include "x64emu.h"
+#include "cpuemu.h"
 #include <cstdio>
 
 int main()
@@ -9,7 +9,7 @@ int main()
 		0xC3
 	};
 
-	auto result = x64emu::run_code(code, sizeof(code));
+	auto result = cpuemu::run_code(code, sizeof(code));
 
 	std::printf("C++ example: ok=%d rip=0x%llx rax=0x%llx\n",
 		result.ok ? 1 : 0,

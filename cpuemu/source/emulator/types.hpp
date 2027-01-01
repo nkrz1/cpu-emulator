@@ -78,6 +78,9 @@ enum class instruction_type : std::uint16_t
 	ret,
 	leave,
 	enter,
+	pusha,
+	popa,
+	arpl,
 	xlat,
 	jmp,
 
@@ -267,9 +270,13 @@ struct memory_operand
 	std::uint8_t index;
 	std::uint8_t scale;
 	std::int32_t displacement;
+	bool addr16;
+	bool has_absolute;
+	std::uint64_t absolute;
 
 	memory_operand ( )
-		: base ( 0xFF ), index ( 0xFF ), scale ( 1 ), displacement ( 0 )
+		: base ( 0xFF ), index ( 0xFF ), scale ( 1 ), displacement ( 0 ),
+		addr16 ( false ), has_absolute ( false ), absolute ( 0 )
 	{ }
 };
 

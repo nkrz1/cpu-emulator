@@ -1,4 +1,4 @@
-#include <source/x64emu.hpp>
+#include <source/cpuemu.hpp>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -7,11 +7,11 @@
 static auto print_usage ( ) -> void
 {
 	std::printf (
-		"x64emu - x64 / x32 code emulator\n"
+		"cpuemu - x64 / x32 code emulator\n"
 		"\n"
 		"Usage:\n"
-		"  x64emu <file> [options]\n"
-		"  x64emu --version\n"
+		"  cpuemu <file> [options]\n"
+		"  cpuemu --version\n"
 		"\n"
 		"Options:\n"
 		"  --entry <hex>   start offset in the file (default: 0)\n"
@@ -33,7 +33,7 @@ auto main ( int argc, char** argv ) -> int
 
 	if ( std::strcmp ( argv[ 1 ], "--version" ) == 0 )
 	{
-		std::printf ( "x64emu %s\n", x64emu::version ( ) );
+		std::printf ( "cpuemu %s\n", cpuemu::version ( ) );
 		return 0;
 	}
 
@@ -93,8 +93,8 @@ auto main ( int argc, char** argv ) -> int
 		return 1;
 	}
 
-	const auto result = x64emu::run_file_ex ( path.c_str ( ), entry, max_instructions, trace, fs_base, gs_base, stack_base,
-		x32 ? X64EMU_MODE_X32 : X64EMU_MODE_X64 );
+	const auto result = cpuemu::run_file_ex ( path.c_str ( ), entry, max_instructions, trace, fs_base, gs_base, stack_base,
+		x32 ? CPUEMU_MODE_X32 : CPUEMU_MODE_X64 );
 
 	std::printf ( "ok=%d rip=0x%llx rax=0x%llx\n",
 				  result.ok ? 1 : 0,

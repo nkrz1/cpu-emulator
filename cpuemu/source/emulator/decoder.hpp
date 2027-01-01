@@ -228,6 +228,11 @@ inline auto decoder::parse_prefixes ( const std::uint8_t* bytes, std::size_t& of
 
 inline auto decoder::get_register ( std::uint8_t modrm_field, bool rex_bit ) const -> std::uint8_t
 {
+	if ( this->m_is_32 )
+	{
+		return modrm_field;
+	}
+
 	return modrm_field | ( rex_bit ? 0x08 : 0x00 );
 }
 
@@ -304,6 +309,55 @@ inline auto decoder::parse_modrm ( const std::uint8_t* bytes, std::size_t& offse
 	{
 		op.type = operand_type::mem;
 		op.mem = memory_operand ( );
+
+		if ( this->m_is_32 && instr.has_address_size )
+		{
+			static constexpr std::uint8_t base_for[ 8 ] = { 3, 3, 5, 5, 0xFF, 0xFF, 5, 3 };
+			static constexpr std::uint8_t index_for[ 8 ] = { 6, 7, 6, 7, 6, 7, 0xFF, 0xFF };
+
+			op.mem.addr16 = true;
+
+			if ( mod == 0x00 && rm == 0x06 )
+			{
+				if ( offset + 2 > max_length )
+				{
+					return false;
+				}
+
+				std::uint16_t disp16 = 0;
+				std::memcpy ( &disp16, &bytes[ offset ], 2 );
+				offset += 2;
+				op.mem.displacement = static_cast< std::int32_t > ( disp16 );
+			}
+			else
+			{
+				op.mem.base = base_for[ rm ];
+				op.mem.index = index_for[ rm ];
+
+				if ( mod == 0x01 )
+				{
+					if ( offset >= max_length )
+					{
+						return false;
+					}
+					op.mem.displacement = static_cast< std::int8_t > ( bytes[ offset++ ] );
+				}
+				else if ( mod == 0x02 )
+				{
+					if ( offset + 2 > max_length )
+					{
+						return false;
+					}
+
+					std::int16_t disp16 = 0;
+					std::memcpy ( &disp16, &bytes[ offset ], 2 );
+					offset += 2;
+					op.mem.displacement = disp16;
+				}
+			}
+
+			return true;
+		}
 
 		if ( mod == 0x00 && rm == 0x05 )
 		{
@@ -6449,6 +6503,26 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 
 		case 0x63:
 		{
+			if ( instr.is_32 )
+			{
+				operand rm_operand;
+				if ( !this->parse_modrm ( bytes, offset, max_length, instr, rm_operand ) )
+				{
+					return false;
+				}
+
+				const auto reg = ( instr.modrm_byte >> 3 ) & 0x07;
+				instr.type = instruction_type::arpl;
+				instr.operands[ 0 ] = rm_operand;
+				instr.operands[ 0 ].size = operand_size::word;
+				instr.operands[ 1 ].type = operand_type::reg;
+				instr.operands[ 1 ].reg = this->get_register ( reg, instr.rex_r );
+				instr.operands[ 1 ].size = operand_size::word;
+				instr.operand_count = 2;
+				instr.length = static_cast< std::uint8_t >( offset );
+				return true;
+			}
+
 			instr.type = instruction_type::movsxd;
 
 			operand rm_operand;
@@ -6550,6 +6624,21 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 
 			instr.type = instruction_type::nop;
 			instr.operand_count = 0;
+			instr.length = static_cast< std::uint8_t >( offset );
+			return true;
+		}
+
+		case 0x60:
+		case 0x61:
+		{
+			if ( !instr.is_32 )
+			{
+				return false;
+			}
+
+			instr.type = ( instr.opcode == 0x60 ) ? instruction_type::pusha : instruction_type::popa;
+			instr.operand_count = 0;
+			instr.stack_size = static_cast< std::uint8_t > ( this->stack_operand_size ( instr ) );
 			instr.length = static_cast< std::uint8_t >( offset );
 			return true;
 		}
@@ -6853,6 +6942,56 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 			instr.operands[ 0 ].imm = static_cast< std::int64_t >( rel8 );
 			instr.operand_count = 1;
 			instr.length = static_cast< std::uint8_t >( offset );
+			return true;
+		}
+
+		case 0xA0: case 0xA1: case 0xA2: case 0xA3:
+		{
+			const bool is_byte = ( instr.opcode == 0xA0 || instr.opcode == 0xA2 );
+			const bool is_store = ( instr.opcode == 0xA2 || instr.opcode == 0xA3 );
+
+			std::size_t addr_size = 8;
+
+			if ( instr.is_32 )
+			{
+				addr_size = instr.has_address_size ? 2 : 4;
+			}
+			else if ( instr.has_address_size )
+			{
+				addr_size = 4;
+			}
+
+			if ( offset + addr_size > max_length )
+			{
+				return false;
+			}
+
+			std::uint64_t absolute = 0;
+			std::memcpy ( &absolute, &bytes[ offset ], addr_size );
+			offset += addr_size;
+
+			const auto op_size = is_byte ? operand_size::byte
+				: ( instr.is_32
+					? ( instr.has_operand_size ? operand_size::word : operand_size::dword )
+					: ( instr.rex_w ? operand_size::qword : ( instr.has_operand_size ? operand_size::word : operand_size::dword ) ) );
+
+			operand mem_operand;
+			mem_operand.type = operand_type::mem;
+			mem_operand.mem = memory_operand ( );
+			mem_operand.mem.has_absolute = true;
+			mem_operand.mem.absolute = absolute;
+			mem_operand.size = op_size;
+
+			operand acc;
+			acc.type = operand_type::reg;
+			acc.reg = 0;
+			acc.size = op_size;
+
+			instr.type = instruction_type::mov;
+			instr.operands[ 0 ] = is_store ? mem_operand : acc;
+			instr.operands[ 1 ] = is_store ? acc : mem_operand;
+			instr.operand_count = 2;
+			instr.length = static_cast< std::uint8_t > ( offset );
 			return true;
 		}
 

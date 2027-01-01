@@ -5,22 +5,22 @@ param(
 $ErrorActionPreference = "Stop"
 
 $rootPath = (Resolve-Path $Root).Path
-$lib = Join-Path $rootPath "bin\x64emu-lib.lib"
-$header = Join-Path $rootPath "bin\x64emu.h"
+$lib = Join-Path $rootPath "bin\cpuemu-lib.lib"
+$header = Join-Path $rootPath "bin\cpuemu.h"
 
 if (-not (Test-Path $lib)) {
-    Write-Host "x64emu-lib.lib not found: $lib"
-    Write-Host "Build first: msbuild x64emu.slnx /p:Configuration=Release /p:Platform=x64"
+    Write-Host "cpuemu-lib.lib not found: $lib"
+    Write-Host "Build first: msbuild cpuemu.slnx /p:Configuration=Release /p:Platform=x64"
     exit 1
 }
 
 if (-not (Test-Path $header)) {
-    Write-Host "x64emu.h not found: $header"
-    Write-Host "Build first: msbuild x64emu.slnx /p:Configuration=Release /p:Platform=x64"
+    Write-Host "cpuemu.h not found: $header"
+    Write-Host "Build first: msbuild cpuemu.slnx /p:Configuration=Release /p:Platform=x64"
     exit 1
 }
 
-$out = Join-Path $env:TEMP "x64emu-api-tests"
+$out = Join-Path $env:TEMP "cpuemu-api-tests"
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
 $src = Join-Path $PSScriptRoot "api_tests.c"

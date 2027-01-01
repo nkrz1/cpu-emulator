@@ -2,7 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
-#include "x64emu.h"
+#include "cpuemu.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -79,7 +79,7 @@ int main()
 	{
 		const auto bytes = hex_to_bytes(test.hex);
 		const std::uint64_t native = run_native(bytes.data(), bytes.size());
-		const auto emu = x64emu::run_code(bytes.data(), bytes.size());
+		const auto emu = cpuemu::run_code(bytes.data(), bytes.size());
 		const bool pass = emu.ok && emu.rax == native;
 		std::printf("[%s] %-28s native=0x%llx emu=ok%d rax=0x%llx\n",
 			pass ? "PASS" : "FAIL",

@@ -22,7 +22,7 @@
     <VCProjectVersion>18.0</VCProjectVersion>
     <Keyword>Win32Proj</Keyword>
     <ProjectGuid>{6b8e2a3c-9d61-4f5a-bd1e-3f0a7c2e9d14}</ProjectGuid>
-    <RootNamespace>x64emu_lib</RootNamespace>
+    <RootNamespace>cpuemu_lib</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
@@ -73,7 +73,7 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <OutDir>$(SolutionDir)bin\</OutDir>
     <IntDir>$(SolutionDir)bin\intermediates\lib\</IntDir>
-    <TargetName>x64emu-lib</TargetName>
+    <TargetName>cpuemu-lib</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
@@ -82,7 +82,7 @@
       <PreprocessorDefinitions>WIN32;_DEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>$(SolutionDir)x64emu;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)cpuemu;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
@@ -94,7 +94,7 @@
       <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>$(SolutionDir)x64emu;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)cpuemu;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -104,7 +104,7 @@
       <PreprocessorDefinitions>_DEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>$(SolutionDir)x64emu;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)cpuemu;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -118,32 +118,32 @@
       <LanguageStandard>stdcpp20</LanguageStandard>
       <TreatWarningAsError>true</TreatWarningAsError>
       <BufferSecurityCheck>false</BufferSecurityCheck>
-      <AdditionalIncludeDirectories>$(SolutionDir)x64emu;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)cpuemu;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <PostBuildEvent>
-      <Command>copy /Y "$(SolutionDir)x64emu\source\x64emu.h" "$(OutDir)x64emu.h"</Command>
+      <Command>copy /Y "$(SolutionDir)cpuemu\source\cpuemu.h" "$(OutDir)cpuemu.h"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="..\x64emu\source\library.cpp" />
+    <ClCompile Include="..\cpuemu\source\library.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="..\x64emu\source\x64emu.h" />
-    <ClInclude Include="..\x64emu\source\x64emu.hpp" />
-    <ClInclude Include="..\x64emu\source\imports.hpp" />
-    <ClInclude Include="..\x64emu\source\emulator\decoder.hpp" />
-    <ClInclude Include="..\x64emu\source\emulator\emulator.hpp" />
-    <ClInclude Include="..\x64emu\source\emulator\extcall.hpp" />
-    <ClInclude Include="..\x64emu\source\emulator\handler.hpp" />
-    <ClInclude Include="..\x64emu\source\emulator\instructions\arithmetic.hpp" />
-    <ClInclude Include="..\x64emu\source\emulator\instructions\avx.hpp" />
-    <ClInclude Include="..\x64emu\source\emulator\instructions\floating.hpp" />
-    <ClInclude Include="..\x64emu\source\emulator\instructions\flow.hpp" />
-    <ClInclude Include="..\x64emu\source\emulator\instructions\misc.hpp" />
-    <ClInclude Include="..\x64emu\source\emulator\instructions\movement.hpp" />
-    <ClInclude Include="..\x64emu\source\emulator\state.hpp" />
-    <ClInclude Include="..\x64emu\source\emulator\types.hpp" />
-    <ClInclude Include="..\x64emu\source\memory\memory.hpp" />
+    <ClInclude Include="..\cpuemu\source\cpuemu.h" />
+    <ClInclude Include="..\cpuemu\source\cpuemu.hpp" />
+    <ClInclude Include="..\cpuemu\source\imports.hpp" />
+    <ClInclude Include="..\cpuemu\source\emulator\decoder.hpp" />
+    <ClInclude Include="..\cpuemu\source\emulator\emulator.hpp" />
+    <ClInclude Include="..\cpuemu\source\emulator\extcall.hpp" />
+    <ClInclude Include="..\cpuemu\source\emulator\handler.hpp" />
+    <ClInclude Include="..\cpuemu\source\emulator\instructions\arithmetic.hpp" />
+    <ClInclude Include="..\cpuemu\source\emulator\instructions\avx.hpp" />
+    <ClInclude Include="..\cpuemu\source\emulator\instructions\floating.hpp" />
+    <ClInclude Include="..\cpuemu\source\emulator\instructions\flow.hpp" />
+    <ClInclude Include="..\cpuemu\source\emulator\instructions\misc.hpp" />
+    <ClInclude Include="..\cpuemu\source\emulator\instructions\movement.hpp" />
+    <ClInclude Include="..\cpuemu\source\emulator\state.hpp" />
+    <ClInclude Include="..\cpuemu\source\emulator\types.hpp" />
+    <ClInclude Include="..\cpuemu\source\memory\memory.hpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

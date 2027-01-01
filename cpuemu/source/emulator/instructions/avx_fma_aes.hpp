@@ -234,37 +234,37 @@ namespace instructions::avxfma
 		return true;
 	}
 
-#define X64EMU_FMA_WRAPPERS( NAME, ORDER, OP, ALT ) \
+#define CPUEMU_FMA_WRAPPERS( NAME, ORDER, OP, ALT ) \
 	inline auto NAME##ps ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool { return fma_packed< float > ( cpu, mem, instr, ORDER, OP, ALT ); } \
 	inline auto NAME##pd ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool { return fma_packed< double > ( cpu, mem, instr, ORDER, OP, ALT ); } \
 	inline auto NAME##ss ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool { return fma_scalar< float > ( cpu, mem, instr, ORDER, OP ); } \
 	inline auto NAME##sd ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool { return fma_scalar< double > ( cpu, mem, instr, ORDER, OP ); }
 
-	X64EMU_FMA_WRAPPERS( vfmadd132, 132, 0, false )
-	X64EMU_FMA_WRAPPERS( vfmadd213, 213, 0, false )
-	X64EMU_FMA_WRAPPERS( vfmadd231, 231, 0, false )
-	X64EMU_FMA_WRAPPERS( vfmsub132, 132, 1, false )
-	X64EMU_FMA_WRAPPERS( vfmsub213, 213, 1, false )
-	X64EMU_FMA_WRAPPERS( vfmsub231, 231, 1, false )
-	X64EMU_FMA_WRAPPERS( vfnmadd132, 132, 2, false )
-	X64EMU_FMA_WRAPPERS( vfnmadd213, 213, 2, false )
-	X64EMU_FMA_WRAPPERS( vfnmadd231, 231, 2, false )
-	X64EMU_FMA_WRAPPERS( vfnmsub132, 132, 3, false )
-	X64EMU_FMA_WRAPPERS( vfnmsub213, 213, 3, false )
-	X64EMU_FMA_WRAPPERS( vfnmsub231, 231, 3, false )
-#undef X64EMU_FMA_WRAPPERS
+	CPUEMU_FMA_WRAPPERS( vfmadd132, 132, 0, false )
+	CPUEMU_FMA_WRAPPERS( vfmadd213, 213, 0, false )
+	CPUEMU_FMA_WRAPPERS( vfmadd231, 231, 0, false )
+	CPUEMU_FMA_WRAPPERS( vfmsub132, 132, 1, false )
+	CPUEMU_FMA_WRAPPERS( vfmsub213, 213, 1, false )
+	CPUEMU_FMA_WRAPPERS( vfmsub231, 231, 1, false )
+	CPUEMU_FMA_WRAPPERS( vfnmadd132, 132, 2, false )
+	CPUEMU_FMA_WRAPPERS( vfnmadd213, 213, 2, false )
+	CPUEMU_FMA_WRAPPERS( vfnmadd231, 231, 2, false )
+	CPUEMU_FMA_WRAPPERS( vfnmsub132, 132, 3, false )
+	CPUEMU_FMA_WRAPPERS( vfnmsub213, 213, 3, false )
+	CPUEMU_FMA_WRAPPERS( vfnmsub231, 231, 3, false )
+#undef CPUEMU_FMA_WRAPPERS
 
-#define X64EMU_FMA_ALT_WRAPPERS( NAME, ORDER, OP ) \
+#define CPUEMU_FMA_ALT_WRAPPERS( NAME, ORDER, OP ) \
 	inline auto NAME##ps ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool { return fma_packed< float > ( cpu, mem, instr, ORDER, OP, true ); } \
 	inline auto NAME##pd ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool { return fma_packed< double > ( cpu, mem, instr, ORDER, OP, true ); }
 
-	X64EMU_FMA_ALT_WRAPPERS( vfmaddsub132, 132, 0 )
-	X64EMU_FMA_ALT_WRAPPERS( vfmaddsub213, 213, 0 )
-	X64EMU_FMA_ALT_WRAPPERS( vfmaddsub231, 231, 0 )
-	X64EMU_FMA_ALT_WRAPPERS( vfmsubadd132, 132, 1 )
-	X64EMU_FMA_ALT_WRAPPERS( vfmsubadd213, 213, 1 )
-	X64EMU_FMA_ALT_WRAPPERS( vfmsubadd231, 231, 1 )
-#undef X64EMU_FMA_ALT_WRAPPERS
+	CPUEMU_FMA_ALT_WRAPPERS( vfmaddsub132, 132, 0 )
+	CPUEMU_FMA_ALT_WRAPPERS( vfmaddsub213, 213, 0 )
+	CPUEMU_FMA_ALT_WRAPPERS( vfmaddsub231, 231, 0 )
+	CPUEMU_FMA_ALT_WRAPPERS( vfmsubadd132, 132, 1 )
+	CPUEMU_FMA_ALT_WRAPPERS( vfmsubadd213, 213, 1 )
+	CPUEMU_FMA_ALT_WRAPPERS( vfmsubadd231, 231, 1 )
+#undef CPUEMU_FMA_ALT_WRAPPERS
 
 
 

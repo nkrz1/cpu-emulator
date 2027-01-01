@@ -1,11 +1,11 @@
-#include "x64emu.h"
+#include "cpuemu.h"
 #include <stdio.h>
 
 int main(void)
 {
 	const unsigned char code[] = { 0xB8, 0x2A, 0x00, 0x00, 0x00, 0xC3 };
 
-	x64emu_run_result result = x64emu_run_code(
+	cpuemu_run_result result = cpuemu_run_code(
 		code, sizeof(code),
 		0,
 		100000,

@@ -1,4 +1,4 @@
-# x64emu
+# cpuemu
 
 > **Important: this project absolutely does not replace Unicorn.**
 > It is **not made to replace Unicorn**. It is a **personal, educational** project.
@@ -7,21 +7,21 @@
 
 ## What is it?
 
-`x64emu` is a small x64 and x32 (32-bit x86) emulator written in C++20 for Windows,
+`cpuemu` is a small x64 and x32 (32-bit x86) emulator written in C++20 for Windows,
 made for learning. The same library and the same CLI run both modes.
-It decodes and executes a subset of x64 instructions (general registers, flags,
-stack, SSE/AVX, control flow...) on a memory image given by read and write callbacks.
+It decodes and executes a subset of x64 and x86 instructions (general registers,
+flags, stack, SSE/AVX, control flow...) on a memory image given by read and write callbacks.
 
 The project has these parts:
 
-- `x64emu_lib`: the static library (`x64emu-lib.lib`) and its public C/C++ API (`x64emu.h`).
-- `x64emu`: a CLI (`x64emu-main.exe`) that runs a raw binary file that contains x64 code.
+- `cpuemu_lib`: the static library (`cpuemu-lib.lib`) and its public C/C++ API (`cpuemu.h`).
+- `cpuemu`: a CLI (`cpuemu-main.exe`) that runs a raw binary file that contains x64 or x32 code.
 - `examples/`: two examples, one in C and one in C++.
 - `tests/`: CLI tests and a comparison against the real CPU behavior.
 
 ## Why this project?
 
-To learn how an x64 CPU works: decoding, execution, stack, flags, and so on.
+To learn how an x64/x86 CPU works: decoding, execution, stack, flags, and so on.
 
 It can also help the [rdbg](https://github.com/nkrz1/rdbg) project: potentially
 to **simulate a CPU in the debugger** while taking the **stack** and other things
@@ -37,20 +37,20 @@ Again: **Unicorn is not the goal to beat or to replace.**
 ## Build
 
 ```bat
-msbuild x64emu.slnx /p:Configuration=Release /p:Platform=x64
+msbuild cpuemu.slnx /p:Configuration=Release /p:Platform=x64
 ```
 
 The outputs go to `bin/`:
 
-- `bin/x64emu-main.exe`: the CLI
-- `bin/x64emu-lib.lib`: the static library
-- `bin/x64emu.h`: the public header, copied next to the library
+- `bin/cpuemu-main.exe`: the CLI
+- `bin/cpuemu-lib.lib`: the static library
+- `bin/cpuemu.h`: the public header, copied next to the library
 
 ## Use the CLI
 
 ```bat
-x64emu-main.exe <file> [options]
-x64emu-main.exe --version
+cpuemu-main.exe <file> [options]
+cpuemu-main.exe --version
 ```
 
 Options:
@@ -71,10 +71,10 @@ sentinel address placed on the stack (`ret`).
 ## Library example
 
 The simplest way is to build a small piece of machine code and pass it to
-`x64emu::run_code`.
+`cpuemu::run_code`.
 
 ```cpp
-#include "x64emu.h"
+#include "cpuemu.h"
 #include <cstdio>
 
 int main()
@@ -85,7 +85,7 @@ int main()
         0xC3
     };
 
-    auto result = x64emu::run_code(code, sizeof(code));
+    auto result = cpuemu::run_code(code, sizeof(code));
 
     std::printf("ok=%d rip=0x%llx rax=0x%llx\n",
         result.ok ? 1 : 0,
@@ -98,8 +98,8 @@ int main()
 
 Two full examples are included:
 
-- `examples/c_example.c`: the C API version (`x64emu_run_code`).
-- `examples/cpp_example.cpp`: the C++ version (`x64emu::run_code`).
+- `examples/c_example.c`: the C API version (`cpuemu_run_code`).
+- `examples/cpp_example.cpp`: the C++ version (`cpuemu::run_code`).
 
 To build and run them (after you build the library):
 
@@ -111,12 +111,12 @@ Each example checks that `rax == 42` and returns 0 when it is true.
 
 ## Run on a memory given by callbacks
 
-`x64emu_run_memory` executes with a memory supplied by your own callbacks. It gives
+`cpuemu_run_memory` executes with a memory supplied by your own callbacks. It gives
 the complete initial CPU state and returns a detailed stop reason. The C++ version
-is `x64emu::run_memory`.
+is `cpuemu::run_memory`.
 
 ```c
-#include "x64emu.h"
+#include "cpuemu.h"
 #include <string.h>
 
 typedef struct
@@ -166,17 +166,17 @@ int main(void)
     const uint8_t code[] = { 0xB8, 0x2A, 0x00, 0x00, 0x00, 0xC3 };
     memcpy( mem.code, code, sizeof( code ) );
 
-    x64emu_cpu_state init;
+    cpuemu_cpu_state init;
     memset( &init, 0, sizeof( init ) );
     init.rip = 0x10000000ULL;
     init.rflags = 0x202;
     init.gpr[ 4 ] = 0x20000800ULL; /* rsp */
 
     /* Stop before the ret at 0x10000005. */
-    x64emu_run_result2 r = x64emu_run_memory( read_mem, write_mem, NULL, &mem,
+    cpuemu_run_result2 r = cpuemu_run_memory( read_mem, write_mem, NULL, &mem,
         &init, 0x10000005ULL, 1000 );
 
-    return ( r.ok == 1 && r.reason == X64EMU_STOP_ADDRESS &&
+    return ( r.ok == 1 && r.reason == CPUEMU_STOP_ADDRESS &&
              r.executed == 1 && r.cpu.gpr[ 0 ] == 42 ) ? 0 : 1;
 }
 ```
@@ -184,36 +184,36 @@ int main(void)
 Callback rules:
 
 - `read_fn` and `write_fn` return `false` to refuse an access. The run stops with
-  `X64EMU_STOP_MEMORY`; `fault_address` and `fault_is_write` describe the access.
+  `CPUEMU_STOP_MEMORY`; `fault_address` and `fault_is_write` describe the access.
 - `step_fn` is optional. It is called once for each executed instruction with its
   `rip`, bytes, length and instruction type.
 - `stop_address` is never executed. If `initial->rip == stop_address`, the run
   executes 0 instructions and returns `ok = 1`.
-- `max_instructions == 0` executes 0 instructions and returns `X64EMU_STOP_BUDGET`.
+- `max_instructions == 0` executes 0 instructions and returns `CPUEMU_STOP_BUDGET`.
 - `initial` gives all registers and segment bases. `rsp` is not changed.
   XMM/YMM registers start at zero.
-- Stop reasons: `X64EMU_STOP_ADDRESS`, `X64EMU_STOP_BUDGET`, `X64EMU_STOP_FAULT`,
-  `X64EMU_STOP_MEMORY`, `X64EMU_STOP_NULL_RIP`.
+- Stop reasons: `CPUEMU_STOP_ADDRESS`, `CPUEMU_STOP_BUDGET`, `CPUEMU_STOP_FAULT`,
+  `CPUEMU_STOP_MEMORY`, `CPUEMU_STOP_NULL_RIP`.
 
 The final CPU state is always filled, including when the run stops on a fault.
 
 ## 32-bit x86 mode (x32)
 
-There is one emulator for both modes. Set the mode to `X64EMU_MODE_X32` to run
+There is one emulator for both modes. Set the mode to `CPUEMU_MODE_X32` to run
 32-bit x86 code:
 
 - With the CLI: add `--x32`.
-- With `x64emu_run_memory`: set `initial.mode = X64EMU_MODE_X32`.
-- With `x64emu_run_code_ex` / `x64emu_run_file_ex` (C++: `x64emu::run_code_ex`
-  / `run_file_ex`): pass `X64EMU_MODE_X32` as `mode`.
-- `x64emu_run_code` and `x64emu_run_file` stay in x64 mode.
+- With `cpuemu_run_memory`: set `initial.mode = CPUEMU_MODE_X32`.
+- With `cpuemu_run_code_ex` / `cpuemu_run_file_ex` (C++: `cpuemu::run_code_ex`
+  / `run_file_ex`): pass `CPUEMU_MODE_X32` as `mode`.
+- `cpuemu_run_code` and `cpuemu_run_file` stay in x64 mode.
 
 ```c
 /* mov eax, 42; inc eax; ret */
 const unsigned char code[] = { 0xB8, 0x2A, 0x00, 0x00, 0x00, 0x40, 0xC3 };
 
-x64emu_run_result r = x64emu_run_code_ex(code, sizeof( code ), 0, 100, 0, 0, 0, 0,
-    X64EMU_MODE_X32);
+cpuemu_run_result r = cpuemu_run_code_ex(code, sizeof( code ), 0, 100, 0, 0, 0, 0,
+    CPUEMU_MODE_X32);
 /* r.ok == 1, r.rax == 43, r.rip == 0xDEADBEEF */
 ```
 
@@ -228,8 +228,19 @@ Differences from x64 mode:
 - `loop` and `rep` use `ecx`. `jecxz` is the default for opcode `0xE3`.
 - `ret` sentinel for `run_code_ex` / `run_file_ex` is `0xDEADBEEF`.
 
-Limits in x32 mode: the `0x67` 16-bit addressing form is not implemented, and a
-few x86-only opcodes (`moffs` moves, `arpl`, ...) are still unsupported.
+x86 features that also work in x32 mode:
+
+- 16-bit addressing with the `0x67` prefix (`[bx+si]`, `[bp+di+disp8]`, `[disp16]`, ...).
+  Effective addresses wrap at `0xFFFF`.
+- `mov` with absolute `moffs` (`0xA0` to `0xA3`) in both modes: 2, 4 or 8 address
+  bytes depending on the mode and the `0x67` prefix.
+- `arpl` (`0x63`, which is `movsxd` in x64 mode), `pusha` / `popa` (`0x60` / `0x61`).
+- `0x66` operand-size prefix for 16-bit operands on the same opcodes as x64.
+- `loop`, `rep` and string instructions use `cx` / `si` / `di` with `0x67`.
+
+Limits in x32 mode: segment-register instructions (far `jmp`/`call`, `les`/`lds`,
+`bound`, `push`/`pop` of segments), BCD adjust instructions (`aaa`, `daa`, ...) and
+privileged or I/O instructions are not implemented. This is the same level as x64 mode.
 
 ## Example tests and output
 
@@ -239,7 +250,7 @@ The simplest program is `mov eax, 42; ret`, hex bytes `B8 2A 00 00 00 C3`.
 Save the bytes to `hello.bin` and run:
 
 ```bat
-bin\x64emu-main.exe hello.bin
+bin\cpuemu-main.exe hello.bin
 ```
 
 Output:
@@ -254,7 +265,7 @@ return address.
 With `--trace`, the CLI prints each instruction:
 
 ```bat
-bin\x64emu-main.exe hello.bin --trace
+bin\cpuemu-main.exe hello.bin --trace
 ```
 
 Output:
@@ -286,7 +297,7 @@ decrements `rcx` until it is zero.
 Hex bytes: `31 C0 B9 0A 00 00 00 48 01 C8 48 FF C9 75 F8 C3`.
 
 ```bat
-bin\x64emu-main.exe sum.bin
+bin\cpuemu-main.exe sum.bin
 ```
 
 Output:
@@ -297,10 +308,10 @@ ok=1 rip=0xdeadbeefdeadbeef rax=0x37
 
 `0x37` is 55, the sum of 1 to 10.
 
-### Normal x64 code on the real CPU and in x64emu
+### Normal x64 code on the real CPU and in cpuemu
 
 The runtime comparison runs the same x64 machine code in two ways: natively on the
-real CPU, and in x64emu. Then it compares `rax`.
+real CPU, and in cpuemu. Then it compares `rax`.
 
 ```bat
 tests\run_runtime_compare.bat
@@ -328,7 +339,7 @@ You can run the included tests like this:
 # CLI tests (each test is a small x64 program in hex with the expected rax value)
 powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1
 
-# C API tests for x64emu_run_memory (use bin/x64emu-lib.lib)
+# C API tests for cpuemu_run_memory (use bin/cpuemu-lib.lib)
 powershell -ExecutionPolicy Bypass -File tests\run_api_tests.ps1
 ```
 

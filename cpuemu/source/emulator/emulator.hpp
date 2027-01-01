@@ -295,6 +295,21 @@ inline auto emulator::execute ( const instruction& instr ) -> bool
 			return instructions::pop::execute ( this->m_cpu, this->m_memory, instr );
 		}
 
+		case instruction_type::pusha:
+		{
+			return instructions::pusha::execute ( this->m_cpu, this->m_memory, instr );
+		}
+
+		case instruction_type::popa:
+		{
+			return instructions::popa::execute ( this->m_cpu, this->m_memory, instr );
+		}
+
+		case instruction_type::arpl:
+		{
+			return instructions::arpl::execute ( this->m_cpu, this->m_memory, instr );
+		}
+
 		case instruction_type::xadd:
 		{
 			return instructions::xadd::execute ( this->m_cpu, this->m_memory, instr );

@@ -1,4 +1,4 @@
-#include <source/x64emu.hpp>
+#include <source/cpuemu.hpp>
 #include <source/emulator/emulator.hpp>
 #include <source/memory/memory.hpp>
 #include <cstring>
@@ -20,9 +20,9 @@ namespace
 						std::uint64_t fs_base,
 						std::uint64_t gs_base,
 						std::uint64_t stack_base,
-						bool is_32 ) -> x64emu::run_result
+						bool is_32 ) -> cpuemu::run_result
 	{
-		x64emu::run_result out{};
+		cpuemu::run_result out{};
 
 		if ( code == nullptr || size == 0 || entry_offset >= size )
 		{
@@ -132,7 +132,7 @@ namespace
 	}
 }
 
-namespace x64emu
+namespace cpuemu
 {
 	auto version ( ) -> const char*
 	{
@@ -157,9 +157,9 @@ namespace x64emu
 					   std::uint64_t fs_base,
 					   std::uint64_t gs_base,
 					   std::uint64_t stack_base,
-					   x64emu_mode mode ) -> run_result
+					   cpuemu_mode mode ) -> run_result
 	{
-		return run_code_impl ( code, size, entry_offset, max_instructions, trace, fs_base, gs_base, stack_base, mode == X64EMU_MODE_X32 );
+		return run_code_impl ( code, size, entry_offset, max_instructions, trace, fs_base, gs_base, stack_base, mode == CPUEMU_MODE_X32 );
 	}
 
 	auto run_file ( const char* path,
@@ -187,7 +187,7 @@ namespace x64emu
 					   std::uint64_t fs_base,
 					   std::uint64_t gs_base,
 					   std::uint64_t stack_base,
-					   x64emu_mode mode ) -> run_result
+					   cpuemu_mode mode ) -> run_result
 	{
 		std::vector< std::uint8_t > image;
 
@@ -196,26 +196,26 @@ namespace x64emu
 			return { };
 		}
 
-		return run_code_impl ( image.data ( ), image.size ( ), entry_offset, max_instructions, trace, fs_base, gs_base, stack_base, mode == X64EMU_MODE_X32 );
+		return run_code_impl ( image.data ( ), image.size ( ), entry_offset, max_instructions, trace, fs_base, gs_base, stack_base, mode == CPUEMU_MODE_X32 );
 	}
 
-	auto run_memory ( x64emu_read_fn read_fn, x64emu_write_fn write_fn, x64emu_step_fn step_fn,
+	auto run_memory ( cpuemu_read_fn read_fn, cpuemu_write_fn write_fn, cpuemu_step_fn step_fn,
 					void* user,
-					const x64emu_cpu_state* initial,
+					const cpuemu_cpu_state* initial,
 					std::uint64_t stop_address,
-					std::size_t max_instructions ) -> x64emu_run_result2
+					std::size_t max_instructions ) -> cpuemu_run_result2
 	{
-		x64emu_run_result2 out{ };
+		cpuemu_run_result2 out{ };
 
 		try
 		{
 			if ( initial == nullptr )
 			{
-				out.reason = X64EMU_STOP_FAULT;
+				out.reason = CPUEMU_STOP_FAULT;
 				return out;
 			}
 
-			const x64emu_cpu_state init = *initial;
+			const cpuemu_cpu_state init = *initial;
 
 			auto read_callback = [ & ] ( std::uint64_t address, void* buffer, std::size_t length ) -> bool
 			{
@@ -249,7 +249,7 @@ namespace x64emu
 				} );
 			}
 
-			const bool is_32 = init.mode == X64EMU_MODE_X32;
+			const bool is_32 = init.mode == CPUEMU_MODE_X32;
 			cpu.set_mode ( is_32 );
 
 			auto& state = cpu.get_cpu ( );
@@ -288,12 +288,12 @@ namespace x64emu
 			if ( state.rip == stop_address )
 			{
 				out.ok = 1;
-				out.reason = X64EMU_STOP_ADDRESS;
+				out.reason = CPUEMU_STOP_ADDRESS;
 				stopped = true;
 			}
 			else if ( max_instructions == 0 )
 			{
-				out.reason = X64EMU_STOP_BUDGET;
+				out.reason = CPUEMU_STOP_BUDGET;
 				stopped = true;
 			}
 
@@ -302,19 +302,19 @@ namespace x64emu
 				if ( state.rip == stop_address )
 				{
 					out.ok = 1;
-					out.reason = X64EMU_STOP_ADDRESS;
+					out.reason = CPUEMU_STOP_ADDRESS;
 					break;
 				}
 
 				if ( state.rip == 0 )
 				{
-					out.reason = X64EMU_STOP_NULL_RIP;
+					out.reason = CPUEMU_STOP_NULL_RIP;
 					break;
 				}
 
 				if ( executed >= max_instructions )
 				{
-					out.reason = X64EMU_STOP_BUDGET;
+					out.reason = CPUEMU_STOP_BUDGET;
 					break;
 				}
 
@@ -322,13 +322,13 @@ namespace x64emu
 				{
 					if ( cpu.get_memory ( ).has_last_fault ( ) )
 					{
-						out.reason = X64EMU_STOP_MEMORY;
+						out.reason = CPUEMU_STOP_MEMORY;
 						out.fault_address = cpu.get_memory ( ).get_last_fault_address ( );
 						out.fault_is_write = cpu.get_memory ( ).get_last_fault_was_write ( ) ? 1 : 0;
 					}
 					else
 					{
-						out.reason = X64EMU_STOP_FAULT;
+						out.reason = CPUEMU_STOP_FAULT;
 					}
 
 					break;
@@ -344,7 +344,7 @@ namespace x64emu
 		catch ( ... )
 		{
 			out.ok = 0;
-			out.reason = X64EMU_STOP_FAULT;
+			out.reason = CPUEMU_STOP_FAULT;
 			return out;
 		}
 	}
@@ -352,82 +352,82 @@ namespace x64emu
 
 extern "C"
 {
-	auto x64emu_version ( void ) -> const char*
+	auto cpuemu_version ( void ) -> const char*
 	{
-		return x64emu::version ( );
+		return cpuemu::version ( );
 	}
 
-	auto x64emu_run_code ( const uint8_t* code, size_t size,
+	auto cpuemu_run_code ( const uint8_t* code, size_t size,
 						   uint64_t entry_offset,
 						   size_t max_instructions,
 						   int trace,
 						   uint64_t fs_base,
 						   uint64_t gs_base,
-						   uint64_t stack_base ) -> x64emu_run_result
+						   uint64_t stack_base ) -> cpuemu_run_result
 	{
-		const auto result = x64emu::run_code ( code, size, entry_offset, max_instructions,
+		const auto result = cpuemu::run_code ( code, size, entry_offset, max_instructions,
 				trace != 0, fs_base, gs_base, stack_base );
 		return { result.ok ? 1 : 0, result.rip, result.rax };
 	}
 
-	auto x64emu_run_code_ex ( const uint8_t* code, size_t size,
+	auto cpuemu_run_code_ex ( const uint8_t* code, size_t size,
 						  uint64_t entry_offset,
 						  size_t max_instructions,
 						  int trace,
 						  uint64_t fs_base,
 						  uint64_t gs_base,
 						  uint64_t stack_base,
-						  int mode ) -> x64emu_run_result
+						  int mode ) -> cpuemu_run_result
 	{
-		const auto result = x64emu::run_code_ex ( code, size, entry_offset, max_instructions,
+		const auto result = cpuemu::run_code_ex ( code, size, entry_offset, max_instructions,
 				trace != 0, fs_base, gs_base, stack_base,
-				mode == X64EMU_MODE_X32 ? X64EMU_MODE_X32 : X64EMU_MODE_X64 );
+				mode == CPUEMU_MODE_X32 ? CPUEMU_MODE_X32 : CPUEMU_MODE_X64 );
 		return { result.ok ? 1 : 0, result.rip, result.rax };
 	}
 
-	auto x64emu_run_file ( const char* path,
+	auto cpuemu_run_file ( const char* path,
 						   uint64_t entry_offset,
 						   size_t max_instructions,
 						   int trace,
 						   uint64_t fs_base,
 						   uint64_t gs_base,
-						   uint64_t stack_base ) -> x64emu_run_result
+						   uint64_t stack_base ) -> cpuemu_run_result
 	{
-		const auto result = x64emu::run_file ( path, entry_offset, max_instructions,
+		const auto result = cpuemu::run_file ( path, entry_offset, max_instructions,
 				trace != 0, fs_base, gs_base, stack_base );
 		return { result.ok ? 1 : 0, result.rip, result.rax };
 	}
 
-	auto x64emu_run_file_ex ( const char* path,
+	auto cpuemu_run_file_ex ( const char* path,
 						   uint64_t entry_offset,
 						   size_t max_instructions,
 						   int trace,
 						   uint64_t fs_base,
 						   uint64_t gs_base,
 						   uint64_t stack_base,
-						   int mode ) -> x64emu_run_result
+						   int mode ) -> cpuemu_run_result
 	{
-		const auto result = x64emu::run_file_ex ( path, entry_offset, max_instructions,
+		const auto result = cpuemu::run_file_ex ( path, entry_offset, max_instructions,
 				trace != 0, fs_base, gs_base, stack_base,
-				mode == X64EMU_MODE_X32 ? X64EMU_MODE_X32 : X64EMU_MODE_X64 );
+				mode == CPUEMU_MODE_X32 ? CPUEMU_MODE_X32 : CPUEMU_MODE_X64 );
 		return { result.ok ? 1 : 0, result.rip, result.rax };
 	}
 
-	auto x64emu_run_memory ( x64emu_read_fn read_fn, x64emu_write_fn write_fn, x64emu_step_fn step_fn,
+	auto cpuemu_run_memory ( cpuemu_read_fn read_fn, cpuemu_write_fn write_fn, cpuemu_step_fn step_fn,
 						 void* user,
-						 const x64emu_cpu_state* initial,
+						 const cpuemu_cpu_state* initial,
 						 uint64_t stop_address,
-						 size_t max_instructions ) -> x64emu_run_result2
+						 size_t max_instructions ) -> cpuemu_run_result2
 	{
 		try
 		{
-			return x64emu::run_memory ( read_fn, write_fn, step_fn, user, initial, stop_address, max_instructions );
+			return cpuemu::run_memory ( read_fn, write_fn, step_fn, user, initial, stop_address, max_instructions );
 		}
 		catch ( ... )
 		{
-			x64emu_run_result2 out{ };
+			cpuemu_run_result2 out{ };
 			out.ok = 0;
-			out.reason = X64EMU_STOP_FAULT;
+			out.reason = CPUEMU_STOP_FAULT;
 			return out;
 		}
 	}

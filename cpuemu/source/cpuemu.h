@@ -1,0 +1,170 @@
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#ifdef __cplusplus
+#include <cstddef>
+#include <cstdint>
+#else
+#include <stdbool.h>
+#endif
+
+#if defined(_WIN32)
+#  if defined(CPUEMU_BUILD_DLL)
+#    define CPUEMU_API __declspec(dllexport)
+#  elif defined(CPUEMU_USE_DLL)
+#    define CPUEMU_API __declspec(dllimport)
+#  else
+#    define CPUEMU_API
+#  endif
+#else
+#  define CPUEMU_API
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct cpuemu_run_result
+{
+	int ok;
+	uint64_t rip;
+	uint64_t rax;
+} cpuemu_run_result;
+
+typedef enum cpuemu_mode
+{
+	CPUEMU_MODE_X64 = 0,   /* 64-bit mode (default) */
+	CPUEMU_MODE_X32 = 1    /* 32-bit x86 mode */
+} cpuemu_mode;
+
+CPUEMU_API const char* cpuemu_version(void);
+
+CPUEMU_API cpuemu_run_result cpuemu_run_code(const uint8_t* code, size_t size,
+	uint64_t entry_offset,
+	size_t max_instructions,
+	int trace,
+	uint64_t fs_base,
+	uint64_t gs_base,
+	uint64_t stack_base);
+
+CPUEMU_API cpuemu_run_result cpuemu_run_code_ex(const uint8_t* code, size_t size,
+	uint64_t entry_offset,
+	size_t max_instructions,
+	int trace,
+	uint64_t fs_base,
+	uint64_t gs_base,
+	uint64_t stack_base,
+	int mode);
+
+CPUEMU_API cpuemu_run_result cpuemu_run_file(const char* path,
+	uint64_t entry_offset,
+	size_t max_instructions,
+	int trace,
+	uint64_t fs_base,
+	uint64_t gs_base,
+	uint64_t stack_base);
+
+CPUEMU_API cpuemu_run_result cpuemu_run_file_ex(const char* path,
+	uint64_t entry_offset,
+	size_t max_instructions,
+	int trace,
+	uint64_t fs_base,
+	uint64_t gs_base,
+	uint64_t stack_base,
+	int mode);
+
+typedef bool (*cpuemu_read_fn)(void* user, uint64_t address, void* buffer, size_t length);
+typedef bool (*cpuemu_write_fn)(void* user, uint64_t address, const void* buffer, size_t length);
+typedef void (*cpuemu_step_fn)(void* user, uint64_t rip, const uint8_t* bytes, uint8_t length, uint32_t type);
+
+typedef struct cpuemu_cpu_state
+{
+	uint64_t gpr[16];   /* 0=rax 1=rcx 2=rdx 3=rbx 4=rsp 5=rbp 6=rsi 7=rdi 8..15=r8..r15 */
+	uint64_t rip;
+	uint64_t rflags;
+	uint64_t fs_base;
+	uint64_t gs_base;
+	uint32_t mode;      /* cpuemu_mode, 0 = x64, 1 = x32 */
+} cpuemu_cpu_state;
+
+typedef enum cpuemu_stop_reason
+{
+	CPUEMU_STOP_ADDRESS = 0,       /* rip == stop_address (the instruction is not executed) */
+	CPUEMU_STOP_BUDGET = 1,        /* max_instructions reached */
+	CPUEMU_STOP_FAULT = 2,         /* unsupported instruction, fetch or decode failed */
+	CPUEMU_STOP_MEMORY = 3,        /* memory read or write refused by a callback */
+	CPUEMU_STOP_NULL_RIP = 4       /* rip == 0 */
+} cpuemu_stop_reason;
+
+typedef struct cpuemu_run_result2
+{
+	int ok;                        /* 1 if STOP_ADDRESS */
+	int reason;                    /* cpuemu_stop_reason */
+	uint64_t executed;             /* number of executed instructions */
+	cpuemu_cpu_state cpu;          /* final state */
+	uint64_t fault_address;        /* valid if reason == MEMORY */
+	int fault_is_write;            /* valid if reason == MEMORY */
+} cpuemu_run_result2;
+
+CPUEMU_API cpuemu_run_result2 cpuemu_run_memory(
+	cpuemu_read_fn read_fn, cpuemu_write_fn write_fn, cpuemu_step_fn step_fn,
+	void* user,
+	const cpuemu_cpu_state* initial,
+	uint64_t stop_address,
+	size_t max_instructions);
+
+#ifdef __cplusplus
+}
+
+namespace cpuemu
+{
+	struct run_result
+	{
+		bool ok = false;
+		std::uint64_t rip = 0;
+		std::uint64_t rax = 0;
+	};
+
+	CPUEMU_API auto version ( ) -> const char*;
+
+	CPUEMU_API auto run_code ( const std::uint8_t* code, std::size_t size,
+					std::uint64_t entry_offset = 0,
+					std::size_t max_instructions = 100000,
+					bool trace = false,
+					std::uint64_t fs_base = 0,
+					std::uint64_t gs_base = 0,
+					std::uint64_t stack_base = 0x7FFF00000000ULL ) -> run_result;
+
+	CPUEMU_API auto run_code_ex ( const std::uint8_t* code, std::size_t size,
+					std::uint64_t entry_offset,
+					std::size_t max_instructions,
+					bool trace,
+					std::uint64_t fs_base,
+					std::uint64_t gs_base,
+					std::uint64_t stack_base,
+					cpuemu_mode mode ) -> run_result;
+
+	CPUEMU_API auto run_file ( const char* path,
+					std::uint64_t entry_offset = 0,
+					std::size_t max_instructions = 100000,
+					bool trace = false,
+					std::uint64_t fs_base = 0,
+					std::uint64_t gs_base = 0,
+					std::uint64_t stack_base = 0x7FFF00000000ULL ) -> run_result;
+
+	CPUEMU_API auto run_file_ex ( const char* path,
+					std::uint64_t entry_offset,
+					std::size_t max_instructions,
+					bool trace,
+					std::uint64_t fs_base,
+					std::uint64_t gs_base,
+					std::uint64_t stack_base,
+					cpuemu_mode mode ) -> run_result;
+
+	CPUEMU_API auto run_memory ( cpuemu_read_fn read_fn, cpuemu_write_fn write_fn, cpuemu_step_fn step_fn,
+					void* user,
+					const cpuemu_cpu_state* initial,
+					std::uint64_t stop_address,
+					std::size_t max_instructions ) -> cpuemu_run_result2;
+}
+#endif

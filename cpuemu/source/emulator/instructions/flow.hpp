@@ -203,7 +203,13 @@ namespace instructions
 			auto rcx = cpu.read_gpr ( 1 );
 			bool zero = false;
 
-			if ( instr.is_32 || instr.has_address_size )
+			if ( instr.is_32 && instr.has_address_size )
+			{
+				const auto cx = static_cast< std::uint16_t > ( rcx ) - 1u;
+				rcx = ( rcx & ~0xFFFFULL ) | cx;
+				zero = ( cx == 0 );
+			}
+			else if ( instr.is_32 || instr.has_address_size )
 			{
 				const auto ecx = static_cast< std::uint32_t > ( rcx ) - 1u;
 				rcx = ( rcx & ~0xFFFFFFFFULL ) | ecx;

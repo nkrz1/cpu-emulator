@@ -391,16 +391,26 @@ namespace instructions
 				? -static_cast< std::int64_t >( elem )
 				: static_cast< std::int64_t >( elem );
 
-			const bool addr32 = instr.is_32 || instr.has_address_size;
+			const bool addr16 = instr.is_32 && instr.has_address_size;
+			const bool addr32 = ( instr.is_32 && !instr.has_address_size ) || ( !instr.is_32 && instr.has_address_size );
 
 			auto read_index = [ & ] ( std::uint8_t reg ) -> std::uint64_t
 			{
 				const auto value = cpu.read_gpr ( reg );
+				if ( addr16 )
+				{
+					return value & 0xFFFFULL;
+				}
 				return addr32 ? ( value & 0xFFFFFFFFULL ) : value;
 			};
 
 			auto write_index = [ & ] ( std::uint8_t reg, std::uint64_t value ) -> void
 			{
+				if ( addr16 )
+				{
+					cpu.write_gpr ( reg, ( cpu.read_gpr ( reg ) & ~0xFFFFULL ) | ( value & 0xFFFFULL ) );
+					return;
+				}
 				cpu.write_gpr ( reg, addr32 ? ( value & 0xFFFFFFFFULL ) : value );
 			};
 
@@ -524,21 +534,35 @@ namespace instructions
 
 			auto remaining = cpu.read_gpr ( 1 );
 
-			if ( instr.is_32 || instr.has_address_size )
+			if ( instr.is_32 && instr.has_address_size )
+			{
+				remaining &= 0xFFFFULL;
+			}
+			else if ( instr.is_32 || instr.has_address_size )
 			{
 				remaining &= 0xFFFFFFFFULL;
 			}
+
+			auto write_count = [ & ] ( std::uint64_t value ) -> void
+			{
+				if ( instr.is_32 && instr.has_address_size )
+				{
+					cpu.write_gpr ( 1, ( cpu.read_gpr ( 1 ) & ~0xFFFFULL ) | ( value & 0xFFFFULL ) );
+					return;
+				}
+				cpu.write_gpr ( 1, value );
+			};
 
 			while ( remaining != 0 )
 			{
 				if ( !execute_one ( cpu, mem, instr ) )
 				{
-					cpu.write_gpr ( 1, remaining );
+					write_count ( remaining );
 					return false;
 				}
 
 				remaining--;
-				cpu.write_gpr ( 1, remaining );
+				write_count ( remaining );
 
 				if ( instr.type == instruction_type::str_cmps || instr.type == instruction_type::str_scas )
 				{
@@ -678,6 +702,148 @@ namespace instructions
 
 			cpu.write_gpr ( 5, frame );
 			cpu.write_gpr ( 4, rsp );
+			return true;
+		}
+	}
+
+	namespace pusha
+	{
+		inline auto execute ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool
+		{
+			const auto ss = static_cast< std::size_t > ( instr.stack_size );
+			auto rsp = cpu.read_gpr ( 4 );
+
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+			}
+
+			const auto original_rsp = rsp;
+
+			for ( std::uint8_t i = 0; i < 8; i++ )
+			{
+				const std::uint64_t value = ( i == 4 ) ? original_rsp : cpu.read_gpr ( i );
+				rsp -= ss;
+
+				if ( instr.is_32 )
+				{
+					rsp &= 0xFFFFFFFFULL;
+				}
+
+				if ( !mem.write ( rsp, &value, ss ) )
+				{
+					return false;
+				}
+			}
+
+			cpu.write_gpr ( 4, rsp );
+			return true;
+		}
+	}
+
+	namespace popa
+	{
+		inline auto execute ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool
+		{
+			const auto ss = static_cast< std::size_t > ( instr.stack_size );
+			auto rsp = cpu.read_gpr ( 4 );
+
+			if ( instr.is_32 )
+			{
+				rsp &= 0xFFFFFFFFULL;
+			}
+
+			for ( std::uint8_t i = 0; i < 8; i++ )
+			{
+				const auto reg = static_cast< std::uint8_t > ( 7 - i );
+				std::uint64_t value = 0;
+
+				if ( !mem.read ( rsp, &value, ss ) )
+				{
+					return false;
+				}
+
+				rsp += ss;
+
+				if ( instr.is_32 )
+				{
+					rsp &= 0xFFFFFFFFULL;
+					value &= 0xFFFFFFFFULL;
+				}
+
+				if ( reg != 4 )
+				{
+					cpu.write_gpr ( reg, value );
+				}
+			}
+
+			cpu.write_gpr ( 4, rsp );
+			return true;
+		}
+	}
+
+	namespace arpl
+	{
+		inline auto execute ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool
+		{
+			if ( instr.operand_count < 2 )
+			{
+				return false;
+			}
+
+			const auto& dst = instr.operands[ 0 ];
+			const auto& src = instr.operands[ 1 ];
+
+			if ( src.type != operand_type::reg )
+			{
+				return false;
+			}
+
+			std::uint64_t value = 0;
+
+			if ( dst.type == operand_type::reg )
+			{
+				value = cpu.read_gpr ( dst.reg ) & 0xFFFFULL;
+			}
+			else if ( dst.type == operand_type::mem )
+			{
+				const auto address = cpu.calculate_memory_address ( dst.mem, instr );
+				if ( !mem.read ( address, &value, 2 ) )
+				{
+					return false;
+				}
+				value &= 0xFFFFULL;
+			}
+			else
+			{
+				return false;
+			}
+
+			const auto source = cpu.read_gpr ( src.reg ) & 0xF;
+
+			if ( ( value & 0xF ) < source )
+			{
+				value = ( value & 0xFFF0ULL ) | source;
+				cpu.set_flag ( cpu_state::flag_zf, true );
+
+				if ( dst.type == operand_type::reg )
+				{
+					cpu.write_gpr_sized ( dst.reg, value, operand_size::word );
+				}
+				else
+				{
+					const auto address = cpu.calculate_memory_address ( dst.mem, instr );
+					if ( !mem.write ( address, &value, 2 ) )
+					{
+						return false;
+					}
+				}
+			}
+			else
+			{
+				cpu.set_flag ( cpu_state::flag_zf, false );
+			}
+
 			return true;
 		}
 	}

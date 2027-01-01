@@ -1,12 +1,12 @@
 param(
-    [string]$Exe = (Join-Path $PSScriptRoot "..\bin\x64emu-main.exe")
+    [string]$Exe = (Join-Path $PSScriptRoot "..\bin\cpuemu-main.exe")
 )
 
 $ErrorActionPreference = "Stop"
 
 if (-not (Test-Path $Exe)) {
     Write-Host "CLI not found: $Exe"
-    Write-Host "Build first: msbuild x64emu.slnx /p:Configuration=Release /p:Platform=x64"
+    Write-Host "Build first: msbuild cpuemu.slnx /p:Configuration=Release /p:Platform=x64"
     exit 1
 }
 
@@ -802,7 +802,7 @@ $tests = @(
     @{ Name = "gather_high_regs_qps256"; Asm = 'VEX.256 vgatherqps xmm12,[rsp+ymm14*4-96],xmm13 high registers'; Hex = "48 B8 11 11 11 11 22 22 22 22 48 89 44 24 80 48 B8 33 33 33 33 44 44 44 44 48 89 44 24 88 48 B8 00 00 C0 3F 00 00 20 40 48 89 44 24 A0 48 B8 00 00 60 40 00 00 90 40 48 89 44 24 A8 48 B8 00 00 B0 40 00 00 D0 40 48 89 44 24 B0 48 B8 00 00 F0 40 00 00 08 41 48 89 44 24 B8 48 B8 00 00 00 00 00 00 00 00 48 89 44 24 C0 48 B8 02 00 00 00 00 00 00 00 48 89 44 24 C8 48 B8 01 00 00 00 00 00 00 00 48 89 44 24 D0 48 B8 03 00 00 00 00 00 00 00 48 89 44 24 D8 48 B8 00 00 00 80 00 00 00 00 48 89 44 24 E0 48 B8 00 00 00 80 00 00 00 00 48 89 44 24 E8 C4 61 7A 6F 64 24 80 C4 61 7A 6F 6C 24 E0 C4 61 7E 6F 74 24 C0 C4 22 15 93 64 B4 A0 C4 61 7A 7F 64 24 80 48 8B 44 24 88 C3"; Rax = "0x4444444440200000" }
 )
 
-$tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("x64emu-tests-" + [System.Guid]::NewGuid().ToString("N"))
+$tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("cpuemu-tests-" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tempDir | Out-Null
 
 $failed = 0

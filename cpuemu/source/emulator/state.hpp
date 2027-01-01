@@ -241,6 +241,34 @@ inline auto cpu_state::zero_ymm_hi ( std::uint8_t index ) -> void
 
 inline auto cpu_state::calculate_effective_address ( const memory_operand& mem, const instruction& instr ) const -> std::uint64_t
 {
+	if ( mem.has_absolute )
+	{
+		if ( instr.is_32 || instr.has_address_size )
+		{
+			return mem.absolute & 0xFFFFFFFFULL;
+		}
+
+		return mem.absolute;
+	}
+
+	if ( mem.addr16 )
+	{
+		std::uint64_t address = 0;
+
+		if ( mem.base != 0xFF )
+		{
+			address += this->read_gpr ( mem.base ) & 0xFFFFULL;
+		}
+
+		if ( mem.index != 0xFF )
+		{
+			address += ( this->read_gpr ( mem.index ) & 0xFFFFULL ) * mem.scale;
+		}
+
+		address += static_cast< std::int64_t > ( mem.displacement );
+		return address & 0xFFFFULL;
+	}
+
 	const auto next_rip = instr.address + instr.length;
 	std::uint64_t address = 0;
 
