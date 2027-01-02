@@ -238,6 +238,7 @@ enum class instruction_type : std::uint16_t
 	syscall,
 	sysret,
 	int_instr,
+	into_instr,
 	cdq,
 	cqo,
 	cbw,

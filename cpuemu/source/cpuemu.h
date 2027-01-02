@@ -97,7 +97,7 @@ typedef enum cpuemu_stop_reason
 {
 	CPUEMU_STOP_ADDRESS = 0,       /* rip == stop_address (the instruction is not executed) */
 	CPUEMU_STOP_BUDGET = 1,        /* max_instructions reached */
-	CPUEMU_STOP_FAULT = 2,         /* unsupported instruction, fetch or decode failed */
+	CPUEMU_STOP_FAULT = 2,         /* fetch failed without a memory fault, or internal failure */
 	CPUEMU_STOP_MEMORY = 3,        /* memory read or write refused by a callback */
 	CPUEMU_STOP_NULL_RIP = 4,      /* rip == 0 */
 	CPUEMU_STOP_EXCEPTION = 5      /* CPU exception (#DE, #BP, #UD, or int n) */
@@ -108,9 +108,10 @@ typedef enum cpuemu_exception_vector
 	CPUEMU_EXCEPTION_NONE = -1,
 	CPUEMU_EXCEPTION_DIVIDE_ERROR = 0,   /* #DE: div/idiv by zero or quotient overflow */
 	CPUEMU_EXCEPTION_BREAKPOINT = 3,     /* #BP: int3 (0xCC) */
-	CPUEMU_EXCEPTION_INVALID_OPCODE = 6, /* #UD: ud2 or invalid instruction bytes */
-	CPUEMU_EXCEPTION_GENERAL_PROTECTION = 13, /* #GP: hlt */
-	CPUEMU_EXCEPTION_PAGE_FAULT = 14     /* #PF: memory access refused by a callback */
+	CPUEMU_EXCEPTION_OVERFLOW = 4,       /* #OF: into with OF=1 */
+	CPUEMU_EXCEPTION_INVALID_OPCODE = 6, /* #UD: ud2, invalid bytes or unsupported instruction */
+	CPUEMU_EXCEPTION_GENERAL_PROTECTION = 13, /* #GP: hlt, cli/sti */
+	CPUEMU_EXCEPTION_PAGE_FAULT = 14     /* #PF: memory access refused by a callback; error code = (write?2:0) | 4 */
 } cpuemu_exception_vector;
 
 typedef struct cpuemu_run_result2
@@ -125,11 +126,44 @@ typedef struct cpuemu_run_result2
 	uint64_t exception_error_code; /* error code (0 when the exception pushes none) */
 } cpuemu_run_result2;
 
+/*
+ * exception_fn is called once for each exception, before it is delivered to
+ * initial->exception_handler or reported in the result. saved_rip is the RIP
+ * that will be saved (faulting instruction, or instruction after a trap), and
+ * has_error_code is 1 when the exception carries an error code (#PF, #GP).
+ * The callback only notifies; it does not change control flow.
+ */
+typedef void (*cpuemu_exception_fn)(void* user, int vector, uint64_t error_code, uint64_t saved_rip, int has_error_code);
+
 CPUEMU_API cpuemu_run_result2 cpuemu_run_memory(
 	cpuemu_read_fn read_fn, cpuemu_write_fn write_fn, cpuemu_step_fn step_fn,
 	void* user,
 	const cpuemu_cpu_state* initial,
 	uint64_t stop_address,
+	size_t max_instructions);
+
+CPUEMU_API cpuemu_run_result2 cpuemu_run_memory_ex(
+	cpuemu_read_fn read_fn, cpuemu_write_fn write_fn, cpuemu_step_fn step_fn,
+	cpuemu_exception_fn exception_fn,
+	void* user,
+	const cpuemu_cpu_state* initial,
+	uint64_t stop_address,
+	size_t max_instructions);
+
+/*
+ * Executes up to max_instructions starting at state->rip on the given memory
+ * and updates *state in place (registers, rip, flags, xmm/ymm_hi, mode and
+ * exception_handler are kept). A copy of cpuemu_cpu_state is a full
+ * save/restore snapshot. The run stops with CPUEMU_STOP_NULL_RIP before
+ * executing address 0, or with the usual exception/memory/fault reasons.
+ * On normal completion reason is CPUEMU_STOP_BUDGET (ok is 0), and executed
+ * gives the number of instructions run. max_instructions = 0 executes nothing
+ * and returns CPUEMU_STOP_BUDGET with executed = 0.
+ */
+CPUEMU_API cpuemu_run_result2 cpuemu_step(
+	cpuemu_read_fn read_fn, cpuemu_write_fn write_fn, cpuemu_step_fn step_fn,
+	void* user,
+	cpuemu_cpu_state* state,
 	size_t max_instructions);
 
 #ifdef __cplusplus
@@ -187,6 +221,18 @@ namespace cpuemu
 					void* user,
 					const cpuemu_cpu_state* initial,
 					std::uint64_t stop_address,
+					std::size_t max_instructions ) -> cpuemu_run_result2;
+
+	CPUEMU_API auto run_memory_ex ( cpuemu_read_fn read_fn, cpuemu_write_fn write_fn, cpuemu_step_fn step_fn,
+					cpuemu_exception_fn exception_fn,
+					void* user,
+					const cpuemu_cpu_state* initial,
+					std::uint64_t stop_address,
+					std::size_t max_instructions ) -> cpuemu_run_result2;
+
+	CPUEMU_API auto step ( cpuemu_read_fn read_fn, cpuemu_write_fn write_fn, cpuemu_step_fn step_fn,
+					void* user,
+					cpuemu_cpu_state* state,
 					std::size_t max_instructions ) -> cpuemu_run_result2;
 }
 #endif

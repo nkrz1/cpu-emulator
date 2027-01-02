@@ -25,6 +25,15 @@ typedef struct step_ctx
     int count;
 } step_ctx;
 
+typedef struct exception_hook_ctx
+{
+    int calls;
+    int vector;
+    uint64_t error_code;
+    uint64_t saved_rip;
+    int has_error_code;
+} exception_hook_ctx;
+
 static int failures = 0;
 static int checks = 0;
 
@@ -206,7 +215,7 @@ static void test_write_failure(void)
     CHECK(res.executed == 0);
     CHECK(res.cpu.rip == CODE_BASE);
     CHECK(res.exception_vector == CPUEMU_EXCEPTION_PAGE_FAULT);
-    CHECK(res.exception_error_code == 2);
+    CHECK(res.exception_error_code == 6);
 }
 
 static void test_page_fault_read(void)
@@ -227,7 +236,7 @@ static void test_page_fault_read(void)
     CHECK(res.fault_is_write == 0);
     CHECK(res.fault_address == 0x12345678ULL);
     CHECK(res.exception_vector == CPUEMU_EXCEPTION_PAGE_FAULT);
-    CHECK(res.exception_error_code == 0);
+    CHECK(res.exception_error_code == 4);
     CHECK(res.cpu.rip == CODE_BASE);
 }
 
@@ -1161,10 +1170,10 @@ static void test_x32_82_alias(void)
 
 static void test_cli_sti(void)
 {
-    /* cli; pushfq; pop rax; ret */
+    /* cli; pushfq; pop rax; ret: cli is privileged and raises #GP(0) */
     const unsigned char code_cli[] = { 0xFA, 0x9C, 0x58, 0xC3 };
-    /* cli; sti; pushfq; pop rax; ret */
-    const unsigned char code_sti[] = { 0xFA, 0xFB, 0x9C, 0x58, 0xC3 };
+    /* sti; pushfq; pop rax; ret */
+    const unsigned char code_sti[] = { 0xFB, 0x9C, 0x58, 0xC3 };
     cpuemu_cpu_state init;
     cpuemu_run_result2 res;
 
@@ -1172,17 +1181,266 @@ static void test_cli_sti(void)
     init_state(&init);
 
     res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 3, 100);
-    CHECK(res.ok == 1);
-    CHECK((res.cpu.rflags & 0x200) == 0);
-    CHECK(res.cpu.gpr[0] == 0x2);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_GENERAL_PROTECTION);
+    CHECK(res.exception_error_code == 0);
+    CHECK(res.executed == 0);
+    CHECK(res.cpu.rip == CODE_BASE);
+    CHECK((res.cpu.rflags & 0x200) != 0);
 
     reset_ctx(code_sti, sizeof(code_sti));
     init_state(&init);
+    init.rflags = 0x2;
 
-    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 4, 100);
+    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 3, 100);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_GENERAL_PROTECTION);
+    CHECK(res.exception_error_code == 0);
+    CHECK(res.executed == 0);
+    CHECK(res.cpu.rip == CODE_BASE);
+    CHECK((res.cpu.rflags & 0x200) == 0);
+}
+
+static void test_into_exception(void)
+{
+    /* into; mov eax,42; ret */
+    const unsigned char code[] = { 0xCE, 0xB8, 0x2A, 0x00, 0x00, 0x00, 0xC3 };
+    /* into; handler at +1: mov eax,99 */
+    const unsigned char code_handler[] = { 0xCE, 0xB8, 0x63, 0x00, 0x00, 0x00 };
+    cpuemu_cpu_state init;
+    cpuemu_run_result2 res;
+
+    /* OF=0: into does nothing */
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 6, 100);
     CHECK(res.ok == 1);
-    CHECK((res.cpu.rflags & 0x200) != 0);
-    CHECK(res.cpu.gpr[0] == 0x202);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_NONE);
+    CHECK(res.executed == 2);
+    CHECK(res.cpu.gpr[0] == 42);
+
+    /* OF=1, x64: #OF vector 4, saved rip after into */
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+    init.rflags = 0x202 | 0x800;
+    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 6, 100);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_OVERFLOW);
+    CHECK(res.exception_error_code == 0);
+    CHECK(res.executed == 0);
+    CHECK(res.cpu.rip == CODE_BASE + 1);
+    CHECK(res.cpu.gpr[0] == 0);
+
+    /* OF=1, x32 */
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+    init.mode = CPUEMU_MODE_X32;
+    init.rflags = 0x202 | 0x800;
+    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 6, 100);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == 4);
+    CHECK(res.exception_error_code == 0);
+    CHECK(res.cpu.rip == CODE_BASE + 1);
+
+    /* OF=1 delivered to a handler: frame is rflags + saved rip (no error code) */
+    reset_ctx(code_handler, sizeof(code_handler));
+    init_state(&init);
+    init.rflags = 0x202 | 0x800;
+    init.exception_handler = CODE_BASE + 1;
+    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 6, 100);
+    CHECK(res.ok == 1);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_NONE);
+    CHECK(res.executed == 2);
+    CHECK(res.cpu.gpr[0] == 99);
+    CHECK(res.cpu.rip == CODE_BASE + 6);
+    CHECK(res.cpu.gpr[4] == init.gpr[4] - 16);
+    {
+        uint64_t saved_rip = 0, saved_flags = 0;
+        read_fn(NULL, init.gpr[4] - 16, &saved_rip, 8);
+        read_fn(NULL, init.gpr[4] - 8, &saved_flags, 8);
+        CHECK(saved_rip == CODE_BASE + 1);
+        CHECK(saved_flags == (0x202ULL | 0x800ULL));
+    }
+}
+
+static void exception_fn(void* user, int vector, uint64_t error_code, uint64_t saved_rip, int has_error_code)
+{
+    exception_hook_ctx* ctx = (exception_hook_ctx*)user;
+
+    if (ctx != NULL)
+    {
+        ctx->calls++;
+        ctx->vector = vector;
+        ctx->error_code = error_code;
+        ctx->saved_rip = saved_rip;
+        ctx->has_error_code = has_error_code;
+    }
+}
+
+static void test_exception_hook(void)
+{
+    /* mov ecx,0; div ecx; ret */
+    const unsigned char code_div[] = { 0xB9, 0x00, 0x00, 0x00, 0x00, 0xF7, 0xF1, 0xC3 };
+    /* ud2; handler: nop */
+    const unsigned char code_ud2[] = { 0x0F, 0x0B, 0x90, 0xC3 };
+    /* mov [rsp-8],rax with writes refused */
+    const unsigned char code_pf[] = { 0x48, 0x89, 0x44, 0x24, 0xF8, 0xC3 };
+    cpuemu_cpu_state init;
+    cpuemu_run_result2 res;
+    exception_hook_ctx hook;
+
+    /* reported #DE */
+    reset_ctx(code_div, sizeof(code_div));
+    init_state(&init);
+    memset(&hook, 0, sizeof(hook));
+    res = cpuemu_run_memory_ex(read_fn, write_fn, NULL, exception_fn, &hook, &init, CODE_BASE + 7, 100);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == 0);
+    CHECK(hook.calls == 1);
+    CHECK(hook.vector == 0);
+    CHECK(hook.error_code == 0);
+    CHECK(hook.saved_rip == CODE_BASE + 5);
+    CHECK(hook.has_error_code == 0);
+
+    /* delivered #UD: the hook still sees it once */
+    reset_ctx(code_ud2, sizeof(code_ud2));
+    init_state(&init);
+    init.exception_handler = CODE_BASE + 2;
+    memset(&hook, 0, sizeof(hook));
+    res = cpuemu_run_memory_ex(read_fn, write_fn, NULL, exception_fn, &hook, &init, CODE_BASE + 3, 100);
+    CHECK(res.ok == 1);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_NONE);
+    CHECK(res.executed == 2);
+    CHECK(res.cpu.rip == CODE_BASE + 3);
+    CHECK(hook.calls == 1);
+    CHECK(hook.vector == 6);
+    CHECK(hook.error_code == 0);
+    CHECK(hook.saved_rip == CODE_BASE);
+    CHECK(hook.has_error_code == 0);
+
+    /* reported #PF with error code */
+    reset_ctx(code_pf, sizeof(code_pf));
+    g_mem.deny_writes = 1;
+    init_state(&init);
+    memset(&hook, 0, sizeof(hook));
+    res = cpuemu_run_memory_ex(read_fn, write_fn, NULL, exception_fn, &hook, &init, CODE_BASE + 5, 100);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_MEMORY);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_PAGE_FAULT);
+    CHECK(res.exception_error_code == 6);
+    CHECK(hook.calls == 1);
+    CHECK(hook.vector == 14);
+    CHECK(hook.error_code == 6);
+    CHECK(hook.saved_rip == CODE_BASE);
+    CHECK(hook.has_error_code == 1);
+}
+
+static void test_step_and_save_restore(void)
+{
+    /* mov eax,42; add eax,1; add eax,1; ret */
+    const unsigned char code[] = {
+        0xB8, 0x2A, 0x00, 0x00, 0x00,
+        0x83, 0xC0, 0x01,
+        0x83, 0xC0, 0x01,
+        0xC3
+    };
+    /* mov ecx,0; div ecx; ret */
+    const unsigned char code_div[] = { 0xB9, 0x00, 0x00, 0x00, 0x00, 0xF7, 0xF1, 0xC3 };
+    /* x32: mov eax,42; add eax,1; ret */
+    const unsigned char code_x32[] = { 0xB8, 0x2A, 0x00, 0x00, 0x00, 0x83, 0xC0, 0x01, 0xC3 };
+    cpuemu_cpu_state state;
+    cpuemu_cpu_state saved;
+    cpuemu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&state);
+    state.xmm[2][3] = 0x5A;
+    state.ymm_hi[2][4] = 0xA5;
+    state.exception_handler = 0x1234;
+
+    /* max 0 executes nothing */
+    res = cpuemu_step(read_fn, write_fn, NULL, &g_mem, &state, 0);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_BUDGET);
+    CHECK(res.executed == 0);
+    CHECK(state.rip == CODE_BASE);
+    CHECK(res.cpu.rip == CODE_BASE);
+
+    /* one instruction */
+    res = cpuemu_step(read_fn, write_fn, NULL, &g_mem, &state, 1);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_BUDGET);
+    CHECK(res.executed == 1);
+    CHECK(state.rip == CODE_BASE + 5);
+    CHECK(state.gpr[0] == 42);
+    CHECK(res.cpu.rip == CODE_BASE + 5);
+    CHECK(res.cpu.gpr[0] == 42);
+    CHECK(res.cpu.xmm[2][3] == 0x5A);
+    CHECK(res.cpu.ymm_hi[2][4] == 0xA5);
+    CHECK(res.cpu.mode == CPUEMU_MODE_X64);
+    CHECK(res.cpu.exception_handler == 0x1234);
+    CHECK(state.xmm[2][3] == 0x5A);
+    CHECK(state.ymm_hi[2][4] == 0xA5);
+
+    /* save the state (a struct copy is a full snapshot) */
+    memcpy(&saved, &state, sizeof(saved));
+
+    /* two more instructions */
+    res = cpuemu_step(read_fn, write_fn, NULL, &g_mem, &state, 2);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_BUDGET);
+    CHECK(res.executed == 2);
+    CHECK(state.rip == CODE_BASE + 11);
+    CHECK(state.gpr[0] == 44);
+
+    /* restore the saved snapshot: execution restarts at +5 */
+    state = saved;
+    CHECK(state.rip == CODE_BASE + 5);
+    CHECK(state.gpr[0] == 42);
+    CHECK(state.xmm[2][3] == 0x5A);
+    CHECK(state.ymm_hi[2][4] == 0xA5);
+    res = cpuemu_step(read_fn, write_fn, NULL, &g_mem, &state, 1);
+    CHECK(res.reason == CPUEMU_STOP_BUDGET);
+    CHECK(res.executed == 1);
+    CHECK(state.rip == CODE_BASE + 8);
+    CHECK(state.gpr[0] == 43);
+
+    /* rip == 0 stops before executing anything */
+    init_state(&state);
+    state.rip = 0;
+    res = cpuemu_step(read_fn, write_fn, NULL, &g_mem, &state, 1);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_NULL_RIP);
+    CHECK(res.executed == 0);
+    CHECK(state.rip == 0);
+
+    /* x32 step keeps the mode */
+    reset_ctx(code_x32, sizeof(code_x32));
+    init_state(&state);
+    state.mode = CPUEMU_MODE_X32;
+    res = cpuemu_step(read_fn, write_fn, NULL, &g_mem, &state, 1);
+    CHECK(res.reason == CPUEMU_STOP_BUDGET);
+    CHECK(res.executed == 1);
+    CHECK(state.rip == CODE_BASE + 5);
+    CHECK(state.gpr[0] == 42);
+    CHECK(state.mode == CPUEMU_MODE_X32);
+    CHECK(res.cpu.mode == CPUEMU_MODE_X32);
+
+    /* exception during a step is reported and state keeps the faulting rip */
+    reset_ctx(code_div, sizeof(code_div));
+    init_state(&state);
+    res = cpuemu_step(read_fn, write_fn, NULL, &g_mem, &state, 2);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == 0);
+    CHECK(res.exception_error_code == 0);
+    CHECK(res.executed == 1);
+    CHECK(state.rip == CODE_BASE + 5);
 }
 
 static void test_movnti(void)
@@ -1307,6 +1565,9 @@ int main(void)
     test_sbb_imm_forms();
     test_x32_82_alias();
     test_cli_sti();
+    test_into_exception();
+    test_exception_hook();
+    test_step_and_save_restore();
     test_movnti();
     test_x32_adc_sbb_movnti();
 

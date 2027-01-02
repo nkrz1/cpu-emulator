@@ -63,6 +63,15 @@ A client that uses the DLL must define `CPUEMU_USE_DLL` before including
 `cpuemu.h` and link `bin/cpuemu.lib`. `tests\run_dll_test.bat` builds the DLL and
 runs a small client (`tests/dll_client.c`).
 
+Win32 (x86) build:
+
+```bat
+msbuild cpuemu.slnx /p:Configuration=Release /p:Platform=Win32
+```
+
+The outputs go to `bin/win32/`: `cpuemu-main.exe`, `cpuemu-lib.lib` and
+`cpuemu.h`. The x86 emulator runs x64 and x32 programs the same way.
+
 CMake also works (Windows only):
 
 ```bat
@@ -77,10 +86,11 @@ The outputs go to `build/bin/` (`Release` subfolder with Visual Studio generator
 (`find_package(cpuemu CONFIG REQUIRED)`, target `cpuemu::cpuemu_lib`).
 The test scripts expect the MSBuild layout in `bin/`.
 
-Windows CI (`.github/workflows/ci.yml`) builds the project (MSBuild and CMake)
-and runs all test suites on each push and pull request. A release workflow
-(`.github/workflows/release.yml`) builds and publishes the zip when a `v*` tag is
-pushed.
+Windows CI (`.github/workflows/ci.yml`) builds the project (MSBuild Release x64,
+Win32 and CMake) and runs all test suites on each push and pull request. A
+coverage workflow (`.github/workflows/coverage.yml`) measures line coverage with
+`clang-cl` and `llvm-cov`. A release workflow (`.github/workflows/release.yml`)
+builds and publishes the zip when a `v*` tag is pushed.
 
 To build a release zip locally:
 
@@ -261,9 +271,12 @@ Callback rules:
   happened. `exception_error_code` is the error code (see "Exceptions").
 - A memory access refused by a callback still stops with `CPUEMU_STOP_MEMORY`
   (and gives `fault_address` and `fault_is_write`). `exception_vector` is then
-  `14` (`#PF`) and `exception_error_code` is `2` for a write or `0` for a read.
+  `14` (`#PF`) and `exception_error_code` is `6` for a write or `4` for a read.
 - `cpuemu_run_result` and the C++ `run_result` now include `executed`, the number
   of instructions that ran.
+- `cpuemu_run_memory_ex` takes an extra `cpuemu_exception_fn` callback. It is
+  called once for each exception when it is raised, before delivery or stop. It
+  only notifies; it does not change the run. See "Exception hook and step API".
 
 The final CPU state is always filled, including when the run stops on a fault.
 
@@ -303,7 +316,8 @@ x86 features that also work in both modes:
 - `adc` with a register or memory operand (`0x10` to `0x13`) and `sbb al` / `sbb eax`
   with an immediate (`0x1C`, `0x1D`).
 - `movnti` (`0x0F 0xC3`) as a normal store to memory (`r/m32` or `r/m64` with REX.W).
-- `cli` (`0xFA`) and `sti` (`0xFB`) set and clear the IF flag (bit 9 of `rflags`).
+- `cli` (`0xFA`) and `sti` (`0xFB`) raise `#GP(0)` (they are privileged). They do
+  not change IF.
 - 16-bit addressing with the `0x67` prefix (`[bx+si]`, `[bp+di+disp8]`, `[disp16]`, ...).
   Effective addresses wrap at `0xFFFF`.
 - `mov` with absolute `moffs` (`0xA0` to `0xA3`): 2, 4 or 8 address
@@ -330,29 +344,36 @@ result adds a line `exception=vector=<n> error_code=0x<hex>`.
 | --- | --- | --- | --- | --- |
 | `#DE` divide error | 0 | `div` / `idiv` by zero, or quotient too large for the destination | `div` / `idiv` address | 0 (none pushed) |
 | `#BP` breakpoint | 3 | `int3` (`0xCC`) | address after `int3` | 0 (none pushed) |
-| `#UD` invalid opcode | 6 | `ud2` (`0x0F 0x0B`), bytes that do not decode, invalid encoding | start of the instruction | 0 (none pushed) |
+| `#OF` overflow | 4 | `into` (`0xCE`) when `OF` is set (a trap) | address after `into` | 0 (none pushed) |
+| `#UD` invalid opcode | 6 | `ud2` (`0x0F 0x0B`), bytes that do not decode, invalid encoding, instruction not supported | start of the instruction | 0 (none pushed) |
 | software interrupt | `n` | `int n` (`0xCD imm8`) | address after the instruction | 0 (none pushed) |
-| `#GP` general protection | 13 | `hlt` (`0xF4`) | `hlt` address | 0 (pushed) |
-| `#PF` page fault | 14 | memory read/write/fetch refused by a callback | address of the access or instruction | bit 1 = write, bit 0 = 0 (pushed) |
+| `#GP` general protection | 13 | `hlt` (`0xF4`), `cli` (`0xFA`), `sti` (`0xFB`) | address of the instruction | 0 (pushed) |
+| `#PF` page fault | 14 | memory read/write/fetch refused by a callback | address of the access or instruction | bit 2 = 1 (user), bit 1 = write, bit 0 = 0 (not present) (pushed) |
 
 Rules without a handler (`exception_handler == 0`):
 
 - An exception is a fault or a trap like on a real x86 CPU: `#DE`, `#UD`, `#GP`
-  and `#PF` save the address of the faulting instruction, `#BP` and `int n` save
-  the address of the next instruction.
+  and `#PF` save the address of the faulting instruction, `#BP`, `int n` and
+  `#OF` save the address of the next instruction.
 - The instruction that raises a reported exception is not counted in `executed`.
-- On `#DE`, registers and flags are not changed.
+- On `#DE`, registers and flags are not changed. `into` with `OF = 0` does
+  nothing and continues.
 - `#DE` covers every operand size, including the 32-bit quotient overflow
   (`edx >= divisor`) and the signed overflow (`INT64_MIN / -1`, quotient not
   fitting the destination).
-- `#BP`, `#UD` and `int n` push no error code, so `exception_error_code` is 0 and
-  the stack is not changed.
-- `#GP` from `hlt` has an error code (0). `#PF` has an error code: 2 for a write,
-  0 for a read. `#PF` keeps the stop reason `CPUEMU_STOP_MEMORY` and still fills
-  `fault_address` and `fault_is_write`; `exception_vector` is 14 and
-  `exception_error_code` is 0 or 2. `#GP` stops with `CPUEMU_STOP_EXCEPTION`.
-- Instructions that the emulator does not support still stop with
-  `CPUEMU_STOP_FAULT`, not with an exception.
+- `#BP`, `#UD`, `int n` and `#OF` push no error code, so `exception_error_code`
+  is 0 and the stack is not changed.
+- `cli` and `sti` raise `#GP(0)` and do not change IF.
+- `#GP` (from `hlt`, `cli`, `sti`) has an error code (0). `#PF` has an error
+  code: `4` for a read or fetch, `6` for a write (bit 2 = user mode, bit 1 =
+  write, bit 0 = not present). `#PF` keeps the stop reason
+  `CPUEMU_STOP_MEMORY` and still fills `fault_address` and `fault_is_write`;
+  `exception_vector` is 14 and `exception_error_code` is 4 or 6. `#GP` stops
+  with `CPUEMU_STOP_EXCEPTION`.
+- Instructions that the emulator does not support raise `#UD` (vector 6), not
+  `CPUEMU_STOP_FAULT`. `CPUEMU_STOP_FAULT` remains only for a fetch failure
+  without a memory fault.
+- `#DB` is not generated: the emulator has no single-step or debug emulation.
 
 Example:
 
@@ -388,6 +409,27 @@ to the `stop_address` passed to `cpuemu_run_memory`.
 `examples/exception_example.c` shows both cases: a reported `#DE` and a `#DE`
 delivered to a handler that does `mov eax, 99`.
 
+### Exception hook and step API
+
+The C API has two more functions (`cpuemu.h`):
+
+- `cpuemu_run_memory_ex(read_fn, write_fn, step_fn, user, initial,
+  stop_address, max_instructions, exception_fn)` works like
+  `cpuemu_run_memory`, with one extra callback:
+  `void exception_fn(void* user, int vector, uint64_t error_code, uint64_t
+  saved_rip, int has_error_code)`. The hook is called once per exception when it
+  is raised, before delivery or stop. It only notifies. The C++ wrapper is
+  `cpuemu::run_memory_ex`.
+- `cpuemu_step(read_fn, write_fn, step_fn, user, cpuemu_cpu_state* state, size_t
+  max_instructions)` runs up to `max_instructions` instructions starting at
+  `state->rip` and updates `*state` in place. `max_instructions == 0` runs 0
+  steps. It stops before `rip == 0`. The result has the same fields as
+  `cpuemu_run_memory`. The C++ wrapper is `cpuemu::step`.
+
+`cpuemu_cpu_state` is the full CPU snapshot: general registers, `rip`, `rflags`,
+segment bases, `mode`, `exception_handler`, `xmm` and `ymm_hi`. To save and
+restore the CPU, copy the struct (`memcpy` / assignment).
+
 ## Example tests and output
 
 ### CLI on a tiny program
@@ -417,11 +459,15 @@ bin\cpuemu-main.exe hello.bin --trace
 Output:
 
 ```text
-[emu] rip=0x10000000 (ida: 0x180000000) type=1 len=5
-[emu] rip=0x10000005 (ida: 0x180000005) type=47 len=1
+[emu] rip=0x10000000 (ida: 0x180000000) mov len=5 bytes=b8 2a 00 00 00
+[emu] rip=0x10000005 (ida: 0x180000005) ret len=1 bytes=c3
 [emu] run OK at end_address after 2 instructions
 ok=1 rip=0xdeadbeefdeadbeef rax=0x2a
 ```
+
+Each trace line gives the mnemonic, the length and the raw bytes. When a run
+with `--trace` reports an exception, the CLI adds a line such as
+`[emu] stopped: exception=vector=3 error_code=0x0 at rip=0x10000001`.
 
 ### CLI on a loop
 
@@ -519,9 +565,16 @@ tests\run_runtime_compare.bat
 :: Builds a 32-bit test program that runs the same bytes on the real x86 CPU and in cpuemu.
 tests\run_runtime_compare_x32.bat
 
-:: Fuzzers: random bytes for the decoder, random x32 programs compared with the real CPU
-:: Optional arguments: decoder iterations and x32 program count.
+:: Fuzzers: random bytes for the decoder, random x32 and x64 programs compared with the real CPU
+:: Optional arguments: decoder iterations and x32 program count (x64: 500 programs).
 tests\run_fuzz.bat 20000 3000
+
+:: x64 differential fuzzer alone (optional arguments: programs, seed)
+tests\run_fuzz_x64.bat 2000
+tests\run_fuzz_x64.bat 5000 0x1234
+
+:: Code coverage (clang-cl and llvm-cov, report in a temp folder)
+powershell -ExecutionPolicy Bypass -File scripts\coverage.ps1
 
 :: DLL build and client test (builds ReleaseDll x64)
 tests\run_dll_test.bat
@@ -538,15 +591,25 @@ flags (`CF`, `PF`, `ZF`, `SF`, `OF`, and `AF` when the instruction defines it).
 The x32 script also compares `eax`, `ecx`, `edx`, `ebx`, `esi` and `edi`.
 Flags that the instruction leaves undefined on a real CPU are not compared.
 
-`tests\run_all.bat` runs, in order: API tests (274 checks), exception tests
-(208 checks), CLI tests, the x64 and x32 runtime comparisons, a short fuzzing
-run, the DLL test and the benchmark (report only). It returns 0 only when every
-suite passes.
+`tests\run_all.bat` runs, in order: API tests (379 checks), exception tests
+(253 checks), CLI tests (784 tests), the x64 and x32 runtime comparisons (30
+each), a short fuzzing run, the DLL test and the benchmark (report only). It
+returns 0 only when every suite passes.
 
 `tests/fuzz_decode.cpp` runs random bytes in x64 and x32 mode and checks that the
 emulator always returns a valid stop reason without crashing.
 `tests/fuzz_compare_x32.cpp` generates random register-only x32 programs, runs
 them on the real CPU and in cpuemu, and compares registers and flags.
+`tests/fuzz_compare_x64.cpp` (with `tests/native_capture_x64.asm`,
+`tests/run_fuzz_x64.bat`) does the same for x64 programs: it compares the 15
+general registers (not `rsp`) and the flags mask `0x8C5` (no `AF`).
+
+`scripts/coverage.ps1` builds an instrumented copy of the library in a temp
+folder with the `clang-cl` and `llvm-cov` tools from Visual Studio, runs the
+API, exception, fuzz, runtime and benchmark tests, and writes a text and HTML
+report for `cpuemu/source/` (line coverage measured locally: 31.46 %).
+`tests/run_tests.ps1` supports `Trace` and `Match` fields to check `--trace`
+output.
 
 ### Performance
 
@@ -554,8 +617,18 @@ The emulator has a small 512-entry decode cache (address plus the 15 fetched
 bytes; self-modifying code is still detected because the bytes are compared).
 On the loop benchmark in `tests/benchmark.cpp` (3 instructions per iteration,
 5,000,000 iterations, plus a warmup and 3 timed runs), the measured speed is
-about 34 to 36 MIPS on the development machine. This is one measurement, not a
-guarantee.
+about 34 to 36 MIPS with the current library on the development machine. This is
+one measurement, not a guarantee.
+
+The cache benefit was measured on the same source snapshot with the same compile
+flags (the machine was shared, so the values vary by about 2 to 3 %):
+
+- with the decode cache: about 33.5 to 34.3 MIPS
+- without the decode cache: about 10.4 to 11.0 MIPS
+- speedup: about 3.1x (68 % less time), cache hit rate 99.99996 % on the loop
+
+The loop benchmark is the best case for the cache. The next optimization target
+is the per-instruction fetch and memory-callback path, not the decoder.
 
 ## Limits
 
@@ -563,10 +636,11 @@ guarantee.
 - Two modes: x64 (default) and x32 (32-bit x86).
 - Only a subset of instructions: many opcodes are not implemented.
 - The behavior is not guaranteed to match a real CPU on all edge cases.
-- Exceptions: no IDT; `#DE`, `#BP`, `#UD`, `int n`, `#GP` (`hlt`) and `#PF`
-  (memory callback refused) are reported, with an optional simplified handler
-  delivery. Hardware interrupts, `iret`, error-code present-bit details, `#SS`,
-  `#NP` and other faults are not handled. System calls are not supported.
+- Exceptions: no IDT; `#DE`, `#BP`, `#UD`, `#OF` (`into`), `int n`, `#GP`
+  (`hlt`, `cli`, `sti`) and `#PF` (memory callback refused) are reported, with
+  an optional simplified handler delivery. Hardware interrupts, `iret`, `#DB`
+  (no single-step), the present bit of `#PF` (always 0), `#SS`, `#NP` and other
+  faults are not handled. System calls are not supported.
 - **It is not a replacement for Unicorn, and that is not the goal.**
 
 ## License / use

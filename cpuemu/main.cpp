@@ -1,4 +1,5 @@
 #include <source/cpuemu.hpp>
+#include <source/trace_names.hpp>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -59,14 +60,23 @@ namespace
 		return false;
 	}
 
-	auto step_trace ( void*, std::uint64_t rip, const std::uint8_t*, std::uint8_t length, std::uint32_t type ) -> void
+	auto step_trace ( void*, std::uint64_t rip, const std::uint8_t* bytes, std::uint8_t length, std::uint32_t type ) -> void
 	{
 		const std::uint64_t ida = 0x180000000ULL + rip - code_base;
-		std::printf ( "[emu] rip=0x%llx (ida: 0x%llx) type=%u len=%u\n",
+		const char* mnemonic = trace_names::name ( static_cast< instruction_type > ( type ), bytes, length );
+		std::printf ( "[emu] rip=0x%llx (ida: 0x%llx) %s len=%u bytes=",
 					  static_cast< unsigned long long > ( rip ),
 					  static_cast< unsigned long long > ( ida ),
-					  static_cast< unsigned > ( type ),
+					  mnemonic,
 					  static_cast< unsigned > ( length ) );
+
+		const unsigned count = ( length > 15 ) ? 15u : static_cast< unsigned > ( length );
+		for ( unsigned i = 0; i < count; i++ )
+		{
+			std::printf ( "%s%02x", i ? " " : "", static_cast< unsigned > ( bytes[ i ] ) );
+		}
+
+		std::printf ( "\n" );
 	}
 
 	auto register_index ( const char* name ) -> int
@@ -291,6 +301,14 @@ auto main ( int argc, char** argv ) -> int
 		std::printf ( "exception=vector=%d error_code=0x%llx\n",
 					  result.exception_vector,
 					  static_cast< unsigned long long > ( result.exception_error_code ) );
+
+		if ( trace )
+		{
+			std::printf ( "[emu] stopped: exception=vector=%d error_code=0x%llx at rip=0x%llx\n",
+						  result.exception_vector,
+						  static_cast< unsigned long long > ( result.exception_error_code ),
+						  static_cast< unsigned long long > ( result.cpu.rip ) );
+		}
 	}
 
 	if ( dump )

@@ -6580,6 +6580,14 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 			return true;
 		}
 
+		case 0xCE:
+		{
+			instr.type = instruction_type::into_instr;
+			instr.operand_count = 0;
+			instr.length = static_cast< std::uint8_t >( offset );
+			return true;
+		}
+
 		case 0xF4:
 		{
 			instr.type = instruction_type::hlt;

@@ -35,8 +35,24 @@ jobs:
         shell: cmd
         run: '"%MSBUILD%" cpuemu.slnx /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=%TOOLSET% /nologo /v:minimal'
 
+      - name: Build Release Win32
+        shell: cmd
+        run: '"%MSBUILD%" cpuemu.slnx /p:Configuration=Release /p:Platform=x86 /p:PlatformToolset=%TOOLSET% /nologo /v:minimal'
+
+      - name: Smoke test Win32 CLI
+        shell: pwsh
+        run: |
+          & .\bin\win32\cpuemu-main.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "Win32 cpuemu-main.exe --version failed" }
+          $bin = Join-Path $env:RUNNER_TEMP 'hello-win32.bin'
+          [IO.File]::WriteAllBytes($bin, [byte[]](0xB8, 0x2A, 0x00, 0x00, 0x00, 0xC3))
+          $out = & .\bin\win32\cpuemu-main.exe $bin
+          $out
+          if ($LASTEXITCODE -ne 0 -or ($out -notmatch 'rax=0x2a')) { throw "Win32 CLI smoke test failed" }
+
       # run_all.bat runs: API tests, exception tests, CLI tests, x64/x32 runtime
-      # comparison, short fuzzing, DLL test (builds ReleaseDll x64) and the benchmark.
+      # comparison, short fuzzing (x32 and x64), DLL test (builds ReleaseDll x64)
+      # and the benchmark.
       - name: Run all test suites
         shell: cmd
         run: tests\run_all.bat

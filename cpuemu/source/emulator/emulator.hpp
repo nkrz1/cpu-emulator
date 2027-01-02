@@ -37,6 +37,7 @@ class emulator
 public:
 	using call_trace_fn = std::function< void ( std::uint64_t target, std::uint64_t call_site ) >;
 	using step_hook_fn = std::function< void ( std::uint64_t rip, const std::uint8_t* bytes, std::uint8_t length, std::uint32_t type ) >;
+	using exception_hook_fn = std::function< void ( int vector, std::uint64_t error_code, std::uint64_t saved_rip, bool has_error_code ) >;
 
 	emulator ( memory_read_fn read_callback, memory_write_fn write_callback );
 	~emulator ( ) = default;
@@ -60,6 +61,7 @@ public:
 	auto get_module_base ( ) const -> std::uint64_t;
 	auto set_call_trace_hook ( call_trace_fn fn ) -> void;
 	auto set_step_hook ( step_hook_fn fn ) -> void;
+	auto set_exception_hook ( exception_hook_fn fn ) -> void;
 
 private:
 	auto execute ( const instruction& instr ) -> bool;
@@ -115,6 +117,7 @@ private:
 	std::array< decode_cache_entry, decode_cache_size > m_decode_cache;
 	call_trace_fn m_call_trace_hook;
 	step_hook_fn m_step_hook;
+	exception_hook_fn m_exception_hook;
 	std::array< trace_entry, trace_capacity > m_trace;
 	std::size_t m_trace_head;
 	std::size_t m_trace_count;
@@ -213,6 +216,11 @@ inline auto emulator::set_call_trace_hook ( call_trace_fn fn ) -> void
 inline auto emulator::set_step_hook ( step_hook_fn fn ) -> void
 {
 	this->m_step_hook = std::move ( fn );
+}
+
+inline auto emulator::set_exception_hook ( exception_hook_fn fn ) -> void
+{
+	this->m_exception_hook = std::move ( fn );
 }
 
 inline auto emulator::reset ( ) -> void
@@ -3054,6 +3062,16 @@ inline auto emulator::execute ( const instruction& instr ) -> bool
 			return false;
 		}
 
+		case instruction_type::into_instr:
+		{
+			if ( this->m_cpu.get_flag ( cpu_state::flag_of ) )
+			{
+				this->m_cpu.raise_exception ( instr.address + instr.length, 4, 0 );
+				return false;
+			}
+			return true;
+		}
+
 		case instruction_type::ud2:
 		{
 			this->m_cpu.raise_exception ( instr.address, 6, 0 );
@@ -3076,7 +3094,9 @@ inline auto emulator::execute ( const instruction& instr ) -> bool
 
 		default:
 		{
-			this->log ( "[emu] unhandled type=%d\n", static_cast< int > ( instr.type ) );
+			this->log ( "[emu] unsupported instruction type=%d at 0x%llx: #UD\n",
+					static_cast< int > ( instr.type ), static_cast< unsigned long long > ( instr.address ) );
+			this->m_cpu.raise_exception ( instr.address, 6, 0 );
 			return false;
 		}
 	}
@@ -3111,6 +3131,11 @@ inline auto emulator::handle_exception ( std::uint64_t saved_rip, std::uint8_t v
 	if ( this->m_cpu.is_32 )
 	{
 		saved_rip &= 0xFFFFFFFFULL;
+	}
+
+	if ( this->m_exception_hook )
+	{
+		this->m_exception_hook ( static_cast< int > ( vector ), error_code, saved_rip, has_error_code );
 	}
 
 	if ( this->m_exception_handler != 0 )
@@ -3163,7 +3188,7 @@ inline auto emulator::step ( std::uint64_t address ) -> bool
 
 		if ( this->m_memory.has_last_fault ( ) )
 		{
-			const std::uint64_t fault_code = this->m_memory.get_last_fault_was_write ( ) ? 2ULL : 0ULL;
+			const std::uint64_t fault_code = ( this->m_memory.get_last_fault_was_write ( ) ? 2ULL : 0ULL ) | 4ULL;
 			return this->handle_exception ( address, 14, fault_code, true );
 		}
 
@@ -3231,42 +3256,14 @@ inline auto emulator::step ( std::uint64_t address ) -> bool
 
 		if ( this->m_memory.has_last_fault ( ) )
 		{
-			const std::uint64_t fault_code = this->m_memory.get_last_fault_was_write ( ) ? 2ULL : 0ULL;
+			const std::uint64_t fault_code = ( this->m_memory.get_last_fault_was_write ( ) ? 2ULL : 0ULL ) | 4ULL;
 			return this->handle_exception ( address, 14, fault_code, true );
 		}
 
-		this->m_cpu.rip = address;
-		this->log ( "[emu] FAIL execute rip=0x%llx (ida: 0x%llx) type=%d bytes=%02x %02x %02x %02x %02x %02x %02x %02x fault_addr=0x%llx (%s)\n",
+		this->log ( "[emu] unsupported execute rip=0x%llx type=%d: #UD\n",
 					  static_cast< unsigned long long > ( address ),
-					  static_cast< unsigned long long > ( 0x180000000 + address - this->m_base ),
-					  static_cast< int > ( instr.type ),
-					  instruction_bytes[ 0 ], instruction_bytes[ 1 ], instruction_bytes[ 2 ], instruction_bytes[ 3 ],
-					  instruction_bytes[ 4 ], instruction_bytes[ 5 ], instruction_bytes[ 6 ], instruction_bytes[ 7 ],
-					  static_cast< unsigned long long > ( this->m_memory.get_last_fault_address ( ) ),
-					  this->m_memory.get_last_fault_was_write ( ) ? "write" : "read" );
-
-		this->log ( "  rax=%016llx rcx=%016llx rdx=%016llx rbx=%016llx\n",
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 0 ) ),
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 1 ) ),
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 2 ) ),
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 3 ) ) );
-		this->log ( "  rsp=%016llx rbp=%016llx rsi=%016llx rdi=%016llx\n",
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 4 ) ),
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 5 ) ),
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 6 ) ),
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 7 ) ) );
-		this->log ( "   r8=%016llx  r9=%016llx r10=%016llx r11=%016llx\n",
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 8 ) ),
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 9 ) ),
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 10 ) ),
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 11 ) ) );
-		this->log ( "  r12=%016llx r13=%016llx r14=%016llx r15=%016llx\n",
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 12 ) ),
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 13 ) ),
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 14 ) ),
-					  static_cast< unsigned long long > ( this->m_cpu.read_gpr ( 15 ) ) );
-		this->dump_trace ( );
-		return false;
+					  static_cast< int > ( instr.type ) );
+		return this->handle_exception ( address, 6, 0, false );
 	}
 
 	this->push_trace ( address, instruction_bytes, instr.length, static_cast< std::uint16_t > ( instr.type ) );

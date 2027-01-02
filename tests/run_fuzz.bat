@@ -39,6 +39,10 @@ set OUT64=%TEMP%\cpuemu-fuzz-decode
 if not exist "%OUT64%" mkdir "%OUT64%"
 set OUT32=%TEMP%\cpuemu-fuzz-x32
 if not exist "%OUT32%" mkdir "%OUT32%"
+set OUTX64=%TEMP%\cpuemu-fuzz-x64
+if not exist "%OUTX64%" mkdir "%OUTX64%"
+set X64_ITERS=500
+if not "%~2"=="" set X64_ITERS=%~2
 
 echo === decode fuzzer ===
 call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" >nul
@@ -54,6 +58,16 @@ if errorlevel 1 exit /b 1
 cl /nologo /W3 /MD /EHsc /std:c++20 /I "%ROOT%\bin" /I "%ROOT%\cpuemu" fuzz_compare_x32.cpp "%ROOT%\cpuemu\source\library.cpp" /Fo"%OUT32%\\" /Fe"%OUT32%\fuzz_compare_x32.exe"
 if errorlevel 1 exit /b 1
 "%OUT32%\fuzz_compare_x32.exe" %COMPARE_ITERS%
+if errorlevel 1 set FAILED=1
+
+echo === x64 fuzz compare ===
+call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" >nul
+if errorlevel 1 exit /b 1
+ml64 /nologo /c /Fo"%OUTX64%\native_capture_x64.obj" native_capture_x64.asm
+if errorlevel 1 exit /b 1
+cl /nologo /W3 /MD /EHsc /I "%ROOT%\bin" fuzz_compare_x64.cpp "%OUTX64%\native_capture_x64.obj" "%ROOT%\bin\cpuemu-lib.lib" /Fo"%OUTX64%\\" /Fe"%OUTX64%\fuzz_compare_x64.exe"
+if errorlevel 1 exit /b 1
+"%OUTX64%\fuzz_compare_x64.exe" %X64_ITERS%
 if errorlevel 1 set FAILED=1
 
 if "%FAILED%"=="1" (

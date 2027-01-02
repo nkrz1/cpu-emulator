@@ -1,0 +1,48 @@
+name: Coverage
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  coverage:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure LLVM coverage tools
+        shell: pwsh
+        run: |
+          $dirs = @(
+            (Join-Path ${env:ProgramFiles} 'LLVM\bin')
+          )
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (Test-Path $vswhere) {
+            $root = & $vswhere -latest -products * -property installationPath 2>$null | Select-Object -First 1
+            if ($root) { $dirs += (Join-Path $root 'VC\Tools\Llvm\x64\bin') }
+          }
+          $found = $false
+          foreach ($d in $dirs) {
+            if ((Test-Path (Join-Path $d 'clang-cl.exe')) -and (Test-Path (Join-Path $d 'llvm-cov.exe')) -and (Test-Path (Join-Path $d 'llvm-profdata.exe'))) {
+              $found = $true
+              Write-Host "LLVM tools found in $d"
+            }
+          }
+          if (-not $found) {
+            Write-Host 'LLVM tools not found, installing LLVM with Chocolatey...'
+            choco install llvm --no-progress -y
+          }
+
+      - name: Measure code coverage
+        shell: pwsh
+        run: ./scripts/coverage.ps1 -OutDir "$env:RUNNER_TEMP\cpuemu-coverage"
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            ${{ runner.temp }}/cpuemu-coverage/report.txt
+            ${{ runner.temp }}/cpuemu-coverage/html
+          if-no-files-found: warn

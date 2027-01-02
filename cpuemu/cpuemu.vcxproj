@@ -89,6 +89,11 @@
     <IntDir>$(SolutionDir)bin\intermediates\</IntDir>
     <TargetName>cpuemu-main</TargetName>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <OutDir>$(SolutionDir)bin\win32\</OutDir>
+    <IntDir>$(SolutionDir)bin\intermediates\win32\</IntDir>
+    <TargetName>cpuemu-main</TargetName>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDll|x64'">
     <OutDir>$(SolutionDir)bin\dll\</OutDir>
     <IntDir>$(SolutionDir)bin\intermediates\dll\</IntDir>

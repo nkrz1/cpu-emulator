@@ -282,6 +282,9 @@ $tests = @(
     @{ Name = "exception_ud2";          Reject = $true; Exception = "exception=vector=6 error_code=0x0"; Asm = "ud2 raises #UD"; Hex = "0F 0B C3" },
     @{ Name = "exception_invalid_opcode"; Reject = $true; Exception = "exception=vector=6 error_code=0x0"; Asm = "0x82 is invalid in x64: #UD"; Hex = "82 C0 05 C3" },
     @{ Name = "exception_div_zero_x32"; Reject = $true; Exception = "exception=vector=0 error_code=0x0"; X32 = $true; Asm = "x32: div by zero raises #DE"; Hex = "B9 00 00 00 00 F7 F1 C3" },
+    @{ Name = "trace_mnemonics"; Trace = $true; Asm = "--trace: mov eax,42; ret shows mov and ret with bytes"; Hex = "B8 2A 00 00 00 C3"; Rax = "0x2a"; Match = @("\[emu\] rip=0x10000000 .* mov len=5 bytes=b8 2a 00 00 00", "\[emu\] rip=0x10000005 .* ret len=1 bytes=c3") },
+    @{ Name = "trace_exception"; Reject = $true; Trace = $true; Exception = "exception=vector=0 error_code=0x0"; Asm = "--trace: div by zero shows the stopped exception line"; Hex = "48 C7 C1 00 00 00 00 48 F7 F1 C3"; Match = @("\[emu\] stopped: exception=vector=0 error_code=0x0 at rip=0x10000007") },
+    @{ Name = "trace_inc_name"; Trace = $true; Asm = "--trace: inc rax; ret shows inc and ret with bytes"; Hex = "48 FF C0 C3"; Rax = "0x1"; Match = @("\[emu\] rip=0x10000000 .* inc len=3 bytes=48 ff c0", "\[emu\] rip=0x10000003 .* ret len=1 bytes=c3") },
 
     @{ Name = "fs_store_load_disp"; FsBase = "7fff00000000"; Asm = "mov rax,5; mov fs:[0x1000],rax; xor eax,eax; mov rax,fs:[0x1000]; ret -> 5"; Hex = "48 C7 C0 05 00 00 00 64 48 89 04 25 00 10 00 00 48 31 C0 64 48 8B 04 25 00 10 00 00 C3"; Rax = "0x5" },
     @{ Name = "fs_base_reg"; FsBase = "7fff00000000"; Asm = "mov rcx,0x1000; mov rax,0x2A; mov fs:[rcx],rax; xor eax,eax; mov rax,fs:[rcx]; ret -> 0x2A"; Hex = "48 C7 C1 00 10 00 00 48 C7 C0 2A 00 00 00 64 48 89 01 48 31 C0 64 48 8B 01 C3"; Rax = "0x2a" },
@@ -811,15 +814,15 @@ $tests = @(
     @{ Name = "adc_al_dl"; Asm = "mov al,10; mov dl,5; stc; adc al,dl; movzx eax,al; ret"; Hex = "B0 0A B2 05 F9 10 D0 0F B6 C0 C3"; Rax = "0x10" },
     @{ Name = "sbb_imm64"; Asm = "stc; mov rax,10; sbb rax,3; ret"; Hex = "F9 48 C7 C0 0A 00 00 00 48 1D 03 00 00 00 C3"; Rax = "0x6" },
     @{ Name = "sbb_al_imm"; Asm = "mov al,10; stc; sbb al,2; movzx eax,al; ret"; Hex = "B0 0A F9 1C 02 0F B6 C0 C3"; Rax = "0x7" },
-    @{ Name = "cli_if_clear"; Asm = "cli; pushfq; pop rax; ret"; Hex = "FA 9C 58 C3"; Rax = "0x2" },
-    @{ Name = "sti_if_set"; Asm = "cli; sti; pushfq; pop rax; ret"; Hex = "FA FB 9C 58 C3"; Rax = "0x202" },
+    @{ Name = "cli_gp_reject"; Reject = $true; Exception = "exception=vector=13 error_code=0x0"; Asm = "cli raises #GP(0)"; Hex = "FA 9C 58 C3" },
+    @{ Name = "sti_gp_reject"; Reject = $true; Exception = "exception=vector=13 error_code=0x0"; Asm = "sti raises #GP(0)"; Hex = "FA FB 9C 58 C3" },
     @{ Name = "movnti_qword"; Asm = "mov rax,0x1122334455667788; movnti [rsp-8],rax; mov rax,[rsp-8]; ret"; Hex = "48 B8 88 77 66 55 44 33 22 11 48 0F C3 44 24 F8 48 8B 44 24 F8 C3"; Rax = "0x1122334455667788" },
     @{ Name = "reject_82_x64"; Asm = "Reject 0x82 add alias in x64 mode"; Hex = "82 C0 05"; Reject = $true },
     @{ Name = "reject_movnti_reg"; Asm = "Reject movnti with register destination"; Hex = "0F C3 C8"; Reject = $true },
     @{ Name = "x32_adc_reg"; Asm = "x32: stc; mov eax,1; mov ecx,2; adc eax,ecx; ret"; Hex = "F9 B8 01 00 00 00 B9 02 00 00 00 11 C8 C3"; Rax = "0x4"; X32 = $true },
     @{ Name = "x32_sbb_imm"; Asm = "x32: stc; sbb eax,3; ret"; Hex = "F9 1D 03 00 00 00 C3"; Rax = "0xfffffffc"; X32 = $true },
     @{ Name = "x32_82_alias"; Asm = "x32: mov al,10; 82 C0 05 (add al,5); ret"; Hex = "B0 0A 82 C0 05 C3"; Rax = "0xf"; X32 = $true },
-    @{ Name = "x32_cli"; Asm = "x32: cli; push eax flags; pop eax; ret"; Hex = "FA 9C 58 C3"; Rax = "0x2"; X32 = $true },
+    @{ Name = "x32_cli_gp_reject"; Reject = $true; Exception = "exception=vector=13 error_code=0x0"; X32 = $true; Asm = "x32: cli raises #GP(0)"; Hex = "FA 9C 58 C3" },
     @{ Name = "x32_movnti"; Asm = "x32: mov eax,0x55667788; movnti [esp-4],eax; mov eax,[esp-4]; ret"; Hex = "B8 88 77 66 55 0F C3 44 24 FC 8B 44 24 FC C3"; Rax = "0x55667788"; X32 = $true },
     @{ Name = "cli_stop_before_ret"; Asm = "--stop 5: stops before ret"; Hex = "B8 01 00 00 00 C3"; Rax = "0x1"; Stop = "5" }
 )
@@ -843,6 +846,7 @@ try {
         if ($test.ContainsKey("Max")) { $cliArgs += @("--max", $test.Max) }
         if ($test.ContainsKey("X32")) { $cliArgs += @("--x32") }
         if ($test.ContainsKey("Stop")) { $cliArgs += @("--stop", $test.Stop) }
+        if ($test.ContainsKey("Trace")) { $cliArgs += @("--trace") }
         $output = & $Exe @cliArgs 2>&1 | Out-String
         $exitCode = $LASTEXITCODE
 
@@ -853,6 +857,11 @@ try {
             }
         } else {
             $ok = ($exitCode -eq 0) -and ($output -match "ok=1") -and ($output -match ("rax=" + [regex]::Escape($test.Rax)))
+        }
+        if ($ok -and $test.ContainsKey("Match")) {
+            foreach ($pattern in @($test.Match)) {
+                if (-not ($output -match $pattern)) { $ok = $false }
+            }
         }
         $status = if ($ok) { "PASS" } else { "FAIL" }
 

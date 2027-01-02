@@ -342,16 +342,16 @@ namespace instructions
 			return true;
 		}
 
-		inline auto cli ( cpu_state& cpu, const instruction& ) -> bool
+		inline auto cli ( cpu_state& cpu, const instruction& instr ) -> bool
 		{
-			cpu.set_flag ( cpu_state::flag_if, false );
-			return true;
+			cpu.raise_exception ( instr.address, 13, 0, true );
+			return false;
 		}
 
-		inline auto sti ( cpu_state& cpu, const instruction& ) -> bool
+		inline auto sti ( cpu_state& cpu, const instruction& instr ) -> bool
 		{
-			cpu.set_flag ( cpu_state::flag_if, true );
-			return true;
+			cpu.raise_exception ( instr.address, 13, 0, true );
+			return false;
 		}
 
 		inline auto lahf ( cpu_state& cpu, const instruction& ) -> bool
