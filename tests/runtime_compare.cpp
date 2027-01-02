@@ -118,7 +118,7 @@ struct flag_case
 static const flag_case flag_cases[] = {
 	{ "flags_add_overflow", "B8 FF FF FF 7F 83 C0 01 9C 58 C3", 0xCD5 },
 	{ "flags_sub_borrow", "31 C0 83 E8 01 9C 58 C3", 0xCD5 },
-	{ "flags_sar_neg", "B8 F0 FF FF FF C1 F8 02 9C 58 C3", 0xCC5 },
+	{ "flags_sar_neg", "B8 F0 FF FF FF C1 F8 02 9C 58 C3", 0x4C5 }, /* OF undefined for count > 1 */
 	{ "flags_cmp_signed", "B8 FF FF FF FF 83 F8 01 9C 58 C3", 0xCD5 },
 	{ "flags_test_parity", "B8 03 00 00 00 85 C0 9C 58 C3", 0xCC5 },
 	{ "flags_inc_keeps_cf", "F9 B8 05 00 00 00 FF C0 9C 58 C3", 0xCD5 },

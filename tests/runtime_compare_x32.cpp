@@ -256,8 +256,8 @@ static auto flags_mask_for(const char* name) -> std::uint32_t
 	if (std::strcmp(name, "rol_1") == 0 || std::strcmp(name, "ror_1") == 0) return 0x801; /* CF, OF */
 	if (std::strcmp(name, "shl_imm") == 0 || std::strcmp(name, "sar_imm") == 0 ||
 		std::strcmp(name, "flags_sar_neg") == 0 || std::strcmp(name, "shl_cl") == 0 ||
-		std::strcmp(name, "shr_cl") == 0 || std::strcmp(name, "sar_cl") == 0 ||
-		std::strcmp(name, "shl_1") == 0 || std::strcmp(name, "shr_1") == 0) return 0xCC5; /* AF undefined */
+		std::strcmp(name, "shr_cl") == 0 || std::strcmp(name, "sar_cl") == 0) return 0x4C5; /* AF and OF undefined (count > 1) */
+	if (std::strcmp(name, "shl_1") == 0 || std::strcmp(name, "shr_1") == 0) return 0xCC5; /* AF undefined */
 	if (std::strcmp(name, "test_mem8") == 0 || std::strcmp(name, "mem_logic") == 0 ||
 		std::strcmp(name, "high_bh") == 0) return 0xCC5; /* AF undefined for logic */
 	if (std::strcmp(name, "div8") == 0) return 0x0; /* div flags undefined */
