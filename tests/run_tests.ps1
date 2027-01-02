@@ -275,6 +275,13 @@ $tests = @(
     @{ Name = "lock_push_reject";      Reject = $true; Asm = "lock push rax must be rejected"; Hex = "F0 50 C3" },
     @{ Name = "lock_lea_reject";       Reject = $true; Asm = "lock lea rax,[rsp-8] must be rejected"; Hex = "F0 48 8D 44 24 F8 C3" },
     @{ Name = "lock_vex_reject";       Reject = $true; Asm = "lock vzeroupper must be rejected"; Hex = "F0 C5 F8 77 C3" },
+    @{ Name = "exception_div_zero_x64"; Reject = $true; Exception = "exception=vector=0 error_code=0x0"; Asm = "x64: div by zero raises #DE"; Hex = "48 C7 C1 00 00 00 00 48 F7 F1 C3" },
+    @{ Name = "exception_div_overflow_x64"; Reject = $true; Exception = "exception=vector=0 error_code=0x0"; Asm = "x64: div quotient overflow raises #DE"; Hex = "48 C7 C0 00 00 00 00 48 C7 C2 01 00 00 00 48 C7 C1 01 00 00 00 48 F7 F1 C3" },
+    @{ Name = "exception_int3";         Reject = $true; Exception = "exception=vector=3 error_code=0x0"; Asm = "int3 raises #BP"; Hex = "CC C3" },
+    @{ Name = "exception_int_n";        Reject = $true; Exception = "exception=vector=128 error_code=0x0"; Asm = "int 0x80 stops with vector 128"; Hex = "CD 80 C3" },
+    @{ Name = "exception_ud2";          Reject = $true; Exception = "exception=vector=6 error_code=0x0"; Asm = "ud2 raises #UD"; Hex = "0F 0B C3" },
+    @{ Name = "exception_invalid_opcode"; Reject = $true; Exception = "exception=vector=6 error_code=0x0"; Asm = "0x82 is invalid in x64: #UD"; Hex = "82 C0 05 C3" },
+    @{ Name = "exception_div_zero_x32"; Reject = $true; Exception = "exception=vector=0 error_code=0x0"; X32 = $true; Asm = "x32: div by zero raises #DE"; Hex = "B9 00 00 00 00 F7 F1 C3" },
 
     @{ Name = "fs_store_load_disp"; FsBase = "7fff00000000"; Asm = "mov rax,5; mov fs:[0x1000],rax; xor eax,eax; mov rax,fs:[0x1000]; ret -> 5"; Hex = "48 C7 C0 05 00 00 00 64 48 89 04 25 00 10 00 00 48 31 C0 64 48 8B 04 25 00 10 00 00 C3"; Rax = "0x5" },
     @{ Name = "fs_base_reg"; FsBase = "7fff00000000"; Asm = "mov rcx,0x1000; mov rax,0x2A; mov fs:[rcx],rax; xor eax,eax; mov rax,fs:[rcx]; ret -> 0x2A"; Hex = "48 C7 C1 00 10 00 00 48 C7 C0 2A 00 00 00 64 48 89 01 48 31 C0 64 48 8B 01 C3"; Rax = "0x2a" },
@@ -839,6 +846,9 @@ try {
 
         if ($test.ContainsKey("Reject")) {
             $ok = ($exitCode -ne 0) -and ($output -match "ok=0")
+            if ($test.ContainsKey("Exception")) {
+                $ok = $ok -and ($output -match [regex]::Escape($test.Exception))
+            }
         } else {
             $ok = ($exitCode -eq 0) -and ($output -match "ok=1") -and ($output -match ("rax=" + [regex]::Escape($test.Rax)))
         }

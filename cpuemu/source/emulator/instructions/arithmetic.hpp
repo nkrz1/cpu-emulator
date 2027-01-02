@@ -64,6 +64,35 @@ namespace portable_mul
 #endif
 #endif
 
+namespace math_detail
+{
+	inline auto udiv128 ( std::uint64_t hi, std::uint64_t lo, std::uint64_t divisor, std::uint64_t* remainder ) -> std::uint64_t
+	{
+		std::uint64_t quotient = 0;
+		std::uint64_t rem = hi;
+
+		for ( int i = 63; i >= 0; --i )
+		{
+			const std::uint64_t bit = ( lo >> i ) & 1ULL;
+			const bool carry = ( rem & 0x8000000000000000ULL ) != 0;
+			rem = ( rem << 1 ) | bit;
+
+			if ( carry || rem >= divisor )
+			{
+				rem -= divisor;
+				quotient |= ( 1ULL << i );
+			}
+		}
+
+		if ( remainder != nullptr )
+		{
+			*remainder = rem;
+		}
+
+		return quotient;
+	}
+}
+
 namespace instructions
 {
 	namespace cmpxchg
@@ -1157,6 +1186,7 @@ namespace instructions
 
 			if ( divisor == 0 )
 			{
+				cpu.raise_exception ( instr.address, 0, 0 );
 				return false;
 			}
 
@@ -1166,6 +1196,7 @@ namespace instructions
 				const auto divisor8 = static_cast< std::uint32_t >( divisor & 0xFF );
 				if ( divisor8 == 0 )
 				{
+					cpu.raise_exception ( instr.address, 0, 0 );
 					return false;
 				}
 				const auto quotient = dividend / divisor8;
@@ -1173,6 +1204,7 @@ namespace instructions
 
 				if ( quotient > 0xFF )
 				{
+					cpu.raise_exception ( instr.address, 0, 0 );
 					return false;
 				}
 
@@ -1186,6 +1218,7 @@ namespace instructions
 				const auto divisor16 = static_cast< std::uint32_t >( divisor & 0xFFFF );
 				if ( divisor16 == 0 )
 				{
+					cpu.raise_exception ( instr.address, 0, 0 );
 					return false;
 				}
 				const auto quotient = dividend / divisor16;
@@ -1193,6 +1226,7 @@ namespace instructions
 
 				if ( quotient > 0xFFFF )
 				{
+					cpu.raise_exception ( instr.address, 0, 0 );
 					return false;
 				}
 
@@ -1206,6 +1240,7 @@ namespace instructions
 
 				if ( rdx >= divisor )
 				{
+					cpu.raise_exception ( instr.address, 0, 0 );
 					return false;
 				}
 
@@ -1220,6 +1255,12 @@ namespace instructions
 				std::uint32_t eax = static_cast< std::uint32_t >( cpu.read_gpr ( 0 ) & 0xFFFFFFFF );
 				std::uint32_t edx = static_cast< std::uint32_t >( cpu.read_gpr ( 2 ) & 0xFFFFFFFF );
 				std::uint32_t divisor32 = static_cast< std::uint32_t >( divisor & 0xFFFFFFFF );
+
+				if ( divisor32 == 0 || edx >= divisor32 )
+				{
+					cpu.raise_exception ( instr.address, 0, 0 );
+					return false;
+				}
 
 				std::uint64_t dividend = ( static_cast< std::uint64_t >( edx ) << 32 ) | eax;
 
@@ -1273,6 +1314,7 @@ namespace instructions
 
 			if ( divisor == 0 )
 			{
+				cpu.raise_exception ( instr.address, 0, 0 );
 				return false;
 			}
 
@@ -1282,6 +1324,7 @@ namespace instructions
 				const auto divisor8 = static_cast< std::int8_t >( divisor & 0xFF );
 				if ( divisor8 == 0 )
 				{
+					cpu.raise_exception ( instr.address, 0, 0 );
 					return false;
 				}
 				const std::int16_t quotient = dividend / divisor8;
@@ -1289,6 +1332,7 @@ namespace instructions
 
 				if ( quotient < -128 || quotient > 127 )
 				{
+					cpu.raise_exception ( instr.address, 0, 0 );
 					return false;
 				}
 
@@ -1304,6 +1348,7 @@ namespace instructions
 				const auto divisor16 = static_cast< std::int16_t >( divisor & 0xFFFF );
 				if ( divisor16 == 0 )
 				{
+					cpu.raise_exception ( instr.address, 0, 0 );
 					return false;
 				}
 				const std::int32_t quotient = dividend / divisor16;
@@ -1311,6 +1356,7 @@ namespace instructions
 
 				if ( quotient < -32768 || quotient > 32767 )
 				{
+					cpu.raise_exception ( instr.address, 0, 0 );
 					return false;
 				}
 
@@ -1319,28 +1365,67 @@ namespace instructions
 			}
 			else if ( size == 8 )
 			{
-				std::int64_t rax = static_cast< std::int64_t >( cpu.read_gpr ( 0 ) );
-				std::int64_t rdx = static_cast< std::int64_t >( cpu.read_gpr ( 2 ) );
+				const std::uint64_t rax = cpu.read_gpr ( 0 );
+				const std::uint64_t rdx = cpu.read_gpr ( 2 );
+				const bool neg_dividend = ( rdx & 0x8000000000000000ULL ) != 0;
 
-				std::int64_t quotient = rax / divisor;
-				std::int64_t remainder = rax % divisor;
+				std::uint64_t abs_lo = rax;
+				std::uint64_t abs_hi = rdx;
+				if ( neg_dividend )
+				{
+					abs_lo = ~rax + 1;
+					abs_hi = ~rdx + ( abs_lo == 0 ? 1ULL : 0ULL );
+				}
 
-				cpu.write_gpr ( 0, static_cast< std::uint64_t >( quotient ) );
-				cpu.write_gpr ( 2, static_cast< std::uint64_t >( remainder ) );
+				const bool neg_divisor = divisor < 0;
+				const std::uint64_t abs_divisor = neg_divisor ? ( ~static_cast< std::uint64_t >( divisor ) + 1ULL ) : static_cast< std::uint64_t >( divisor );
+
+				if ( abs_hi >= abs_divisor )
+				{
+					cpu.raise_exception ( instr.address, 0, 0 );
+					return false;
+				}
+
+				std::uint64_t rem_abs = 0;
+				const std::uint64_t q_abs = math_detail::udiv128 ( abs_hi, abs_lo, abs_divisor, &rem_abs );
+				const bool neg_result = neg_dividend != neg_divisor;
+
+				if ( neg_result ? ( q_abs > 0x8000000000000000ULL ) : ( q_abs > 0x7FFFFFFFFFFFFFFFULL ) )
+				{
+					cpu.raise_exception ( instr.address, 0, 0 );
+					return false;
+				}
+
+				const std::uint64_t quotient = neg_result ? ( ~q_abs + 1ULL ) : q_abs;
+				const std::uint64_t remainder = neg_dividend ? ( ~rem_abs + 1ULL ) : rem_abs;
+
+				cpu.write_gpr ( 0, quotient );
+				cpu.write_gpr ( 2, remainder );
 			}
 			else
 			{
-				std::int32_t eax = static_cast< std::int32_t >( cpu.read_gpr ( 0 ) & 0xFFFFFFFF );
-				std::int32_t edx = static_cast< std::int32_t >( cpu.read_gpr ( 2 ) & 0xFFFFFFFF );
-				std::int32_t divisor32 = static_cast< std::int32_t >( divisor );
+				const std::int32_t eax = static_cast< std::int32_t >( cpu.read_gpr ( 0 ) & 0xFFFFFFFF );
+				const std::int32_t edx = static_cast< std::int32_t >( cpu.read_gpr ( 2 ) & 0xFFFFFFFF );
+				const std::int32_t divisor32 = static_cast< std::int32_t >( divisor );
 
-				std::int64_t dividend = ( static_cast< std::int64_t >( edx ) << 32 ) | static_cast< std::uint32_t >( eax );
+				const std::int64_t dividend = ( static_cast< std::int64_t >( edx ) << 32 ) | static_cast< std::uint32_t >( eax );
 
-				std::int32_t quotient = static_cast< std::int32_t >( dividend / divisor32 );
-				std::int32_t remainder = static_cast< std::int32_t >( dividend % divisor32 );
+				if ( divisor32 == -1 && dividend == INT64_MIN )
+				{
+					cpu.raise_exception ( instr.address, 0, 0 );
+					return false;
+				}
 
-				cpu.write_gpr ( 0, static_cast< std::uint32_t >( quotient ) );
-				cpu.write_gpr ( 2, static_cast< std::uint32_t >( remainder ) );
+				const std::int64_t quotient64 = dividend / divisor32;
+				if ( quotient64 < INT32_MIN || quotient64 > INT32_MAX )
+				{
+					cpu.raise_exception ( instr.address, 0, 0 );
+					return false;
+				}
+				const std::int64_t remainder64 = dividend % divisor32;
+
+				cpu.write_gpr ( 0, static_cast< std::uint32_t >( static_cast< std::int32_t >( quotient64 ) ) );
+				cpu.write_gpr ( 2, static_cast< std::uint32_t >( static_cast< std::int32_t >( remainder64 ) ) );
 			}
 
 			return true;

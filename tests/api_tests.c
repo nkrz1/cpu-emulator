@@ -234,7 +234,7 @@ static void test_step_hook(void)
     CHECK(g_steps.lengths[2] == 1);
 }
 
-static void test_ud2_fault(void)
+static void test_ud2_exception(void)
 {
     const unsigned char code[] = { 0x0F, 0x0B };
     cpuemu_cpu_state init;
@@ -246,9 +246,264 @@ static void test_ud2_fault(void)
     res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 10, 100);
 
     CHECK(res.ok == 0);
-    CHECK(res.reason == CPUEMU_STOP_FAULT);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_INVALID_OPCODE);
+    CHECK(res.exception_error_code == 0);
     CHECK(res.executed == 0);
     CHECK(res.cpu.rip == CODE_BASE);
+}
+
+static void test_ud2_exception_x32(void)
+{
+    const unsigned char code[] = { 0x0F, 0x0B };
+    cpuemu_cpu_state init;
+    cpuemu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+    init.mode = CPUEMU_MODE_X32;
+
+    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 10, 100);
+
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == 6);
+    CHECK(res.exception_error_code == 0);
+    CHECK(res.executed == 0);
+    CHECK(res.cpu.rip == CODE_BASE);
+}
+
+static void test_invalid_opcode_exception(void)
+{
+    /* 82 C0 05 (add al,5) is not valid in x64 mode */
+    const unsigned char code[] = { 0x82, 0xC0, 0x05 };
+    cpuemu_cpu_state init;
+    cpuemu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+
+    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 3, 100);
+
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_INVALID_OPCODE);
+    CHECK(res.exception_error_code == 0);
+    CHECK(res.executed == 0);
+    CHECK(res.cpu.rip == CODE_BASE);
+}
+
+static void test_divide_error_x64(void)
+{
+    /* mov rax,42; mov rcx,0; div rcx; ret */
+    const unsigned char code[] = {
+        0x48, 0xC7, 0xC0, 0x2A, 0x00, 0x00, 0x00,
+        0x48, 0xC7, 0xC1, 0x00, 0x00, 0x00, 0x00,
+        0x48, 0xF7, 0xF1,
+        0xC3
+    };
+    cpuemu_cpu_state init;
+    cpuemu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+
+    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 17, 100);
+
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_DIVIDE_ERROR);
+    CHECK(res.exception_error_code == 0);
+    CHECK(res.executed == 2);
+    CHECK(res.cpu.rip == CODE_BASE + 14);
+    CHECK(res.cpu.gpr[0] == 42);
+    CHECK(res.cpu.gpr[1] == 0);
+}
+
+static void test_divide_error_x32(void)
+{
+    /* mov eax,42; mov ecx,0; div ecx; ret */
+    const unsigned char code[] = {
+        0xB8, 0x2A, 0x00, 0x00, 0x00,
+        0xB9, 0x00, 0x00, 0x00, 0x00,
+        0xF7, 0xF1,
+        0xC3
+    };
+    cpuemu_cpu_state init;
+    cpuemu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+    init.mode = CPUEMU_MODE_X32;
+
+    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 12, 100);
+
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == 0);
+    CHECK(res.exception_error_code == 0);
+    CHECK(res.executed == 2);
+    CHECK(res.cpu.rip == CODE_BASE + 10);
+    CHECK(res.cpu.gpr[0] == 42);
+}
+
+static void test_divide_overflow_x64(void)
+{
+    /* mov rax,0; mov rdx,1; mov rcx,1; div rcx; ret: quotient 2^64 does not fit */
+    const unsigned char code[] = {
+        0x48, 0xC7, 0xC0, 0x00, 0x00, 0x00, 0x00,
+        0x48, 0xC7, 0xC2, 0x01, 0x00, 0x00, 0x00,
+        0x48, 0xC7, 0xC1, 0x01, 0x00, 0x00, 0x00,
+        0x48, 0xF7, 0xF1,
+        0xC3
+    };
+    cpuemu_cpu_state init;
+    cpuemu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+
+    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 24, 100);
+
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == 0);
+    CHECK(res.exception_error_code == 0);
+    CHECK(res.executed == 3);
+    CHECK(res.cpu.rip == CODE_BASE + 21);
+    CHECK(res.cpu.gpr[0] == 0);
+    CHECK(res.cpu.gpr[2] == 1);
+}
+
+static void test_idiv_overflow_x64(void)
+{
+    /* mov rax,INT64_MIN; mov rcx,-1; cqo; idiv rcx; ret */
+    const unsigned char code[] = {
+        0x48, 0xB8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80,
+        0x48, 0xC7, 0xC1, 0xFF, 0xFF, 0xFF, 0xFF,
+        0x48, 0x99,
+        0x48, 0xF7, 0xF9,
+        0xC3
+    };
+    cpuemu_cpu_state init;
+    cpuemu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+
+    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 22, 100);
+
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == 0);
+    CHECK(res.exception_error_code == 0);
+    CHECK(res.executed == 3);
+    CHECK(res.cpu.rip == CODE_BASE + 19);
+    CHECK(res.cpu.gpr[0] == 0x8000000000000000ULL);
+    CHECK(res.cpu.gpr[2] == 0xFFFFFFFFFFFFFFFFULL);
+}
+
+static void test_idiv_overflow_x32(void)
+{
+    /* mov eax,0x80000000; cdq; mov ecx,-1; idiv ecx; ret: quotient 0x80000000 does not fit */
+    const unsigned char code[] = {
+        0xB8, 0x00, 0x00, 0x00, 0x80,
+        0x99,
+        0xB9, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xF7, 0xF9,
+        0xC3
+    };
+    cpuemu_cpu_state init;
+    cpuemu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+    init.mode = CPUEMU_MODE_X32;
+
+    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 13, 100);
+
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == 0);
+    CHECK(res.exception_error_code == 0);
+    CHECK(res.executed == 3);
+    CHECK(res.cpu.rip == CODE_BASE + 11);
+    CHECK(res.cpu.gpr[0] == 0x80000000ULL);
+}
+
+static void test_int3_exception(void)
+{
+    /* mov eax,42; int3; ret: saved rip points after int3 */
+    const unsigned char code[] = { 0xB8, 0x2A, 0x00, 0x00, 0x00, 0xCC, 0xC3 };
+    cpuemu_cpu_state init;
+    cpuemu_run_result2 res;
+
+    reset_ctx(code, sizeof(code));
+    init_state(&init);
+
+    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 6, 100);
+
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_BREAKPOINT);
+    CHECK(res.exception_error_code == 0);
+    CHECK(res.executed == 1);
+    CHECK(res.cpu.rip == CODE_BASE + 6);
+    CHECK(res.cpu.gpr[0] == 42);
+}
+
+static void test_int_n_exception(void)
+{
+    /* int 0x80; ret: saved rip points after the instruction */
+    const unsigned char code_x64[] = { 0xCD, 0x80, 0xC3 };
+    /* int 0x2E in x32 mode */
+    const unsigned char code_x32[] = { 0xCD, 0x2E, 0xC3 };
+    cpuemu_cpu_state init;
+    cpuemu_run_result2 res;
+
+    reset_ctx(code_x64, sizeof(code_x64));
+    init_state(&init);
+
+    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 2, 100);
+
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == 0x80);
+    CHECK(res.exception_error_code == 0);
+    CHECK(res.executed == 0);
+    CHECK(res.cpu.rip == CODE_BASE + 2);
+
+    reset_ctx(code_x32, sizeof(code_x32));
+    init_state(&init);
+    init.mode = CPUEMU_MODE_X32;
+
+    res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 2, 100);
+
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == 0x2E);
+    CHECK(res.cpu.rip == CODE_BASE + 2);
+}
+
+static void test_run_code_exception(void)
+{
+    /* mov ecx,0; div ecx; ret */
+    const unsigned char code_div[] = { 0xB9, 0x00, 0x00, 0x00, 0x00, 0xF7, 0xF1, 0xC3 };
+    /* int3; ret */
+    const unsigned char code_int3[] = { 0xCC, 0xC3 };
+    cpuemu_run_result r;
+
+    r = cpuemu_run_code_ex(code_div, sizeof(code_div), 0, 100, 0, 0, 0, 0, CPUEMU_MODE_X32);
+    CHECK(r.ok == 0);
+    CHECK(r.rip == 0x10000005ULL);
+    CHECK(r.exception_vector == 0);
+    CHECK(r.exception_error_code == 0);
+
+    r = cpuemu_run_code_ex(code_int3, sizeof(code_int3), 0, 100, 0, 0, 0, 0, CPUEMU_MODE_X64);
+    CHECK(r.ok == 0);
+    CHECK(r.rip == 0x10000001ULL);
+    CHECK(r.exception_vector == 3);
+    CHECK(r.exception_error_code == 0);
 }
 
 static void test_start_at_stop(void)
@@ -639,12 +894,16 @@ static void test_x32_82_alias(void)
     CHECK(res.executed == 2);
     CHECK(res.cpu.gpr[0] == 15);
 
-    /* 0x82 is not valid in x64 mode */
+    /* 0x82 is not valid in x64 mode: #UD at CODE_BASE+2 after mov al,10 */
     reset_ctx(code, sizeof(code));
     init_state(&init);
     res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 5, 100);
     CHECK(res.ok == 0);
-    CHECK(res.reason == CPUEMU_STOP_FAULT);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_INVALID_OPCODE);
+    CHECK(res.exception_error_code == 0);
+    CHECK(res.executed == 1);
+    CHECK(res.cpu.rip == CODE_BASE + 2);
 }
 
 static void test_cli_sti(void)
@@ -698,7 +957,9 @@ static void test_movnti(void)
     init_state(&init);
     res = cpuemu_run_memory(read_fn, write_fn, NULL, &g_mem, &init, CODE_BASE + 2, 100);
     CHECK(res.ok == 0);
-    CHECK(res.reason == CPUEMU_STOP_FAULT);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_INVALID_OPCODE);
+    CHECK(res.cpu.rip == CODE_BASE);
 }
 
 static void test_x32_adc_sbb_movnti(void)
@@ -756,7 +1017,17 @@ int main(void)
     test_memory_callbacks();
     test_write_failure();
     test_step_hook();
-    test_ud2_fault();
+    test_ud2_exception();
+    test_ud2_exception_x32();
+    test_invalid_opcode_exception();
+    test_divide_error_x64();
+    test_divide_error_x32();
+    test_divide_overflow_x64();
+    test_idiv_overflow_x64();
+    test_idiv_overflow_x32();
+    test_int3_exception();
+    test_int_n_exception();
+    test_run_code_exception();
     test_start_at_stop();
     test_zero_budget();
     test_null_rip();

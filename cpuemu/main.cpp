@@ -276,6 +276,13 @@ auto main ( int argc, char** argv ) -> int
 				  static_cast< unsigned long long > ( result.cpu.rip ),
 				  static_cast< unsigned long long > ( result.cpu.gpr[ 0 ] ) );
 
+	if ( result.reason == CPUEMU_STOP_EXCEPTION )
+	{
+		std::printf ( "exception=vector=%d error_code=0x%llx\n",
+					  result.exception_vector,
+					  static_cast< unsigned long long > ( result.exception_error_code ) );
+	}
+
 	if ( dump )
 	{
 		const auto& g = result.cpu.gpr;

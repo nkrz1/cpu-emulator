@@ -29,6 +29,8 @@ typedef struct cpuemu_run_result
 	int ok;
 	uint64_t rip;
 	uint64_t rax;
+	int exception_vector;          /* cpuemu_exception_vector, -1 if none */
+	uint64_t exception_error_code; /* error code (0 when the exception pushes none) */
 } cpuemu_run_result;
 
 typedef enum cpuemu_mode
@@ -93,8 +95,17 @@ typedef enum cpuemu_stop_reason
 	CPUEMU_STOP_BUDGET = 1,        /* max_instructions reached */
 	CPUEMU_STOP_FAULT = 2,         /* unsupported instruction, fetch or decode failed */
 	CPUEMU_STOP_MEMORY = 3,        /* memory read or write refused by a callback */
-	CPUEMU_STOP_NULL_RIP = 4       /* rip == 0 */
+	CPUEMU_STOP_NULL_RIP = 4,      /* rip == 0 */
+	CPUEMU_STOP_EXCEPTION = 5      /* CPU exception (#DE, #BP, #UD, or int n) */
 } cpuemu_stop_reason;
+
+typedef enum cpuemu_exception_vector
+{
+	CPUEMU_EXCEPTION_NONE = -1,
+	CPUEMU_EXCEPTION_DIVIDE_ERROR = 0,   /* #DE: div/idiv by zero or quotient overflow */
+	CPUEMU_EXCEPTION_BREAKPOINT = 3,     /* #BP: int3 (0xCC) */
+	CPUEMU_EXCEPTION_INVALID_OPCODE = 6  /* #UD: ud2 or invalid instruction bytes */
+} cpuemu_exception_vector;
 
 typedef struct cpuemu_run_result2
 {
@@ -104,6 +115,8 @@ typedef struct cpuemu_run_result2
 	cpuemu_cpu_state cpu;          /* final state */
 	uint64_t fault_address;        /* valid if reason == MEMORY */
 	int fault_is_write;            /* valid if reason == MEMORY */
+	int exception_vector;          /* cpuemu_exception_vector, -1 if none */
+	uint64_t exception_error_code; /* error code (0 when the exception pushes none) */
 } cpuemu_run_result2;
 
 CPUEMU_API cpuemu_run_result2 cpuemu_run_memory(
@@ -123,6 +136,8 @@ namespace cpuemu
 		bool ok = false;
 		std::uint64_t rip = 0;
 		std::uint64_t rax = 0;
+		int exception_vector = -1;
+		std::uint64_t exception_error_code = 0;
 	};
 
 	CPUEMU_API auto version ( ) -> const char*;

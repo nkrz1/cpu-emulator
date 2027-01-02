@@ -210,7 +210,11 @@ Callback rules:
 - `initial` gives all registers and segment bases. `rsp` is not changed.
   XMM/YMM registers start at zero.
 - Stop reasons: `CPUEMU_STOP_ADDRESS`, `CPUEMU_STOP_BUDGET`, `CPUEMU_STOP_FAULT`,
-  `CPUEMU_STOP_MEMORY`, `CPUEMU_STOP_NULL_RIP`.
+  `CPUEMU_STOP_MEMORY`, `CPUEMU_STOP_NULL_RIP`, `CPUEMU_STOP_EXCEPTION`.
+- `exception_vector` (in `cpuemu_run_result` and `cpuemu_run_result2`) is the
+  x86 exception vector, or `-1` (`CPUEMU_EXCEPTION_NONE`) when no exception
+  happened. `exception_error_code` is the error code (0 for the handled
+  exceptions, see "Exceptions").
 
 The final CPU state is always filled, including when the run stops on a fault.
 
@@ -264,6 +268,48 @@ Limits in x32 mode: segment-register instructions (far `jmp`/`call`, `les`/`lds`
 `bound`, `push`/`pop` of segments), BCD adjust instructions (`aaa`, `daa`, ...), x87,
 and other privileged or I/O instructions (`hlt`, `in`/`out`, control registers) are
 not implemented. This is the same level as x64 mode.
+
+## Exceptions
+
+Basic x86 exceptions are reported. There is no IDT and no handler inside the
+emulator: when an exception happens, the run stops with `ok = 0` and
+`CPUEMU_STOP_EXCEPTION`. The result gives `exception_vector` and
+`exception_error_code`. In the CLI, the result adds a line
+`exception=vector=<n> error_code=0x<hex>`.
+
+| Exception | Vector | When | Saved `rip` | Error code |
+| --- | --- | --- | --- | --- |
+| `#DE` divide error | 0 | `div` / `idiv` by zero, or quotient too large for the destination | `div` / `idiv` address | 0 (none pushed) |
+| `#BP` breakpoint | 3 | `int3` (`0xCC`) | address after `int3` | 0 (none pushed) |
+| `#UD` invalid opcode | 6 | `ud2` (`0x0F 0x0B`), bytes that do not decode, invalid encoding | start of the instruction | 0 (none pushed) |
+| software interrupt | `n` | `int n` (`0xCD imm8`) | address after the instruction | 0 (none pushed) |
+
+Rules:
+
+- An exception is a fault or a trap like on a real x86 CPU: `#DE` and `#UD` save
+the address of the faulting instruction, `#BP` and `int n` save the address of
+the next instruction.
+- The instruction that raises the exception is not counted in `executed`.
+- On `#DE`, registers and flags are not changed.
+- `#DE` covers every operand size, including the 32-bit quotient overflow
+(`edx >= divisor`) and the signed overflow (`INT64_MIN / -1`, quotient not
+fitting the destination).
+- `#BP`, `#UD` and `int n` push no error code on the stack, so
+`exception_error_code` is 0 for all of them. The stack is not changed.
+- The emulator does not build an interrupt frame and does not jump to a handler.
+- `hlt` and instructions that the emulator does not support still stop with
+`CPUEMU_STOP_FAULT`, not with an exception.
+
+Example:
+
+```bat
+bin\cpuemu-main.exe div_zero.bin
+```
+
+```text
+ok=0 rip=0x10000005 rax=0x0
+exception=vector=0 error_code=0x0
+```
 
 ## Example tests and output
 
@@ -408,7 +454,9 @@ Flags that the instruction leaves undefined on a real CPU are not compared.
 - Two modes: x64 (default) and x32 (32-bit x86).
 - Only a subset of instructions: many opcodes are not implemented.
 - The behavior is not guaranteed to match a real CPU on all edge cases.
-- No full support for exceptions, interrupts, system calls, and so on.
+- Exceptions are only reported (no IDT, no handler, no interrupt frame); page
+  faults, general protection faults and hardware interrupts are not handled.
+  System calls are not supported.
 - **It is not a replacement for Unicorn, and that is not the goal.**
 
 ## License / use

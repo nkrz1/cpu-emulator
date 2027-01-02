@@ -20,6 +20,11 @@ public:
 	std::uint64_t rflags;
 	bool is_32;
 
+	bool exception_pending;
+	std::uint8_t exception_vector;
+	std::uint64_t exception_error_code;
+	std::uint64_t exception_saved_rip;
+
 	instruction instr;
 
 	static constexpr std::uint8_t flag_cf = 0;
@@ -43,6 +48,7 @@ public:
 	auto update_flags_logic ( std::uint64_t result, operand_size size ) -> void;
 	auto update_af_add ( std::uint64_t a, std::uint64_t b, std::uint64_t carry ) -> void;
 	auto update_af_sub ( std::uint64_t a, std::uint64_t b, std::uint64_t borrow ) -> void;
+	auto raise_exception ( std::uint64_t saved_rip, std::uint8_t vector, std::uint64_t error_code = 0 ) -> void;
 	auto read_gpr ( std::uint8_t index ) const -> std::uint64_t;
 	auto write_gpr ( std::uint8_t index, std::uint64_t value ) -> void;
 	auto write_gpr_sized ( std::uint8_t index, std::uint64_t value, operand_size size ) -> void;
@@ -57,6 +63,10 @@ inline cpu_state::cpu_state ( )
 	: rip ( 0 ), fs_base ( 0 ), gs_base ( 0 ), rflags ( 0x202 ), is_32 ( false )
 {
 	this->gpr.fill ( 0 );
+	this->exception_pending = false;
+	this->exception_vector = 0;
+	this->exception_error_code = 0;
+	this->exception_saved_rip = 0;
 
 	for ( auto& xmm_reg : this->xmm )
 	{
@@ -157,6 +167,14 @@ inline auto cpu_state::update_af_add ( std::uint64_t a, std::uint64_t b, std::ui
 inline auto cpu_state::update_af_sub ( std::uint64_t a, std::uint64_t b, std::uint64_t borrow ) -> void
 {
 	this->set_flag ( this->flag_af, ( a & 0xF ) < ( ( b & 0xF ) + borrow ) );
+}
+
+inline auto cpu_state::raise_exception ( std::uint64_t saved_rip, std::uint8_t vector, std::uint64_t error_code ) -> void
+{
+	this->exception_pending = true;
+	this->exception_vector = vector;
+	this->exception_error_code = error_code;
+	this->exception_saved_rip = saved_rip;
 }
 
 inline auto cpu_state::read_gpr ( std::uint8_t index ) const -> std::uint64_t
@@ -333,6 +351,10 @@ inline auto cpu_state::reset ( ) -> void
 	this->gpr.fill ( 0 );
 	this->rip = 0;
 	this->rflags = 0x202;
+	this->exception_pending = false;
+	this->exception_vector = 0;
+	this->exception_error_code = 0;
+	this->exception_saved_rip = 0;
 
 	for ( auto& xmm_reg : this->xmm )
 	{
