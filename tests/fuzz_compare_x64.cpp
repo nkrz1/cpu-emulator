@@ -290,6 +290,10 @@ static void generate_instruction(program& p)
 			emit(p, 0x0F);
 			emit(p, 0xAF);
 			emit_modrm(p, 3, dst, src);
+			/* SF/ZF/PF are undefined after imul; add eax,0 sets defined flags. */
+			emit(p, 0x83);
+			emit(p, 0xC0);
+			emit(p, 0x00);
 			break;
 		case 17: /* bswap r64 */
 			emit_rex(p, true, 0, dst);

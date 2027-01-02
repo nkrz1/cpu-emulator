@@ -24,13 +24,22 @@ $out = Join-Path $env:TEMP "cpuemu-api-tests"
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
 $src = Join-Path $PSScriptRoot "api_tests.c"
-$vcvars = "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
 $needsVcvars = -not (Get-Command cl.exe -ErrorAction SilentlyContinue)
+$vcvars = "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
 
 $outArg = $out + "\\"
 $compile = 'cl /nologo /W3 /MD /I "' + $rootPath + '\bin" "' + $src + '" "' + $lib + '" /Fo"' + $outArg + '" /Fe"' + $out + '\api_tests.exe"'
 
 if ($needsVcvars) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    $vsRoot = $null
+    if (Test-Path $vswhere) {
+        $vsRoot = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null | Select-Object -First 1
+    }
+    if (-not $vsRoot) {
+        $vsRoot = "C:\Program Files\Microsoft Visual Studio\18\Community"
+    }
+    $vcvars = Join-Path $vsRoot "VC\Auxiliary\Build\vcvars64.bat"
     if (-not (Test-Path $vcvars)) {
         Write-Host "cl.exe not found and vcvars64.bat not found: $vcvars"
         exit 1
