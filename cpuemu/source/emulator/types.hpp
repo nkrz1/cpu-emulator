@@ -253,6 +253,8 @@ enum class instruction_type : std::uint16_t
 	clc,
 	stc,
 	cmc,
+	cli,
+	sti,
 	ud2,
 	hlt,
 

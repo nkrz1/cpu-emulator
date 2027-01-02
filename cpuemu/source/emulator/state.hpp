@@ -27,6 +27,7 @@ public:
 	static constexpr std::uint8_t flag_af = 4;
 	static constexpr std::uint8_t flag_zf = 6;
 	static constexpr std::uint8_t flag_sf = 7;
+	static constexpr std::uint8_t flag_if = 9;
 	static constexpr std::uint8_t flag_df = 10;
 	static constexpr std::uint8_t flag_of = 11;
 
@@ -40,6 +41,8 @@ public:
 	auto set_flag ( std::uint8_t bit, bool value ) -> void;
 	auto update_flags_zsp ( std::uint64_t result, operand_size size ) -> void;
 	auto update_flags_logic ( std::uint64_t result, operand_size size ) -> void;
+	auto update_af_add ( std::uint64_t a, std::uint64_t b, std::uint64_t carry ) -> void;
+	auto update_af_sub ( std::uint64_t a, std::uint64_t b, std::uint64_t borrow ) -> void;
 	auto read_gpr ( std::uint8_t index ) const -> std::uint64_t;
 	auto write_gpr ( std::uint8_t index, std::uint64_t value ) -> void;
 	auto write_gpr_sized ( std::uint8_t index, std::uint64_t value, operand_size size ) -> void;
@@ -144,6 +147,16 @@ inline auto cpu_state::update_flags_logic ( std::uint64_t result, operand_size s
 	this->set_flag ( this->flag_cf, false );
 	this->set_flag ( this->flag_of, false );
 	this->update_flags_zsp ( result, size );
+}
+
+inline auto cpu_state::update_af_add ( std::uint64_t a, std::uint64_t b, std::uint64_t carry ) -> void
+{
+	this->set_flag ( this->flag_af, ( ( a & 0xF ) + ( b & 0xF ) + carry ) > 0xF );
+}
+
+inline auto cpu_state::update_af_sub ( std::uint64_t a, std::uint64_t b, std::uint64_t borrow ) -> void
+{
+	this->set_flag ( this->flag_af, ( a & 0xF ) < ( ( b & 0xF ) + borrow ) );
 }
 
 inline auto cpu_state::read_gpr ( std::uint8_t index ) const -> std::uint64_t

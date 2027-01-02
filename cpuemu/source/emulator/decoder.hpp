@@ -1262,7 +1262,49 @@ inline auto decoder::decode_arithmetic ( const std::uint8_t* bytes, std::size_t&
 		return true;
 	}
 
-	if ( instr.opcode == 0x80 )
+	if ( instr.opcode == 0x10 || instr.opcode == 0x11 ||
+		 instr.opcode == 0x12 || instr.opcode == 0x13 )
+	{
+		operand rm_operand;
+		if ( !this->parse_modrm ( bytes, offset, max_length, instr, rm_operand ) )
+		{
+			return false;
+		}
+
+		instr.type = instruction_type::adc;
+
+		const auto reg = ( instr.modrm_byte >> 3 ) & 0x07;
+
+		if ( instr.opcode == 0x12 || instr.opcode == 0x13 )
+		{
+			instr.operands[ 0 ].type = operand_type::reg;
+			instr.operands[ 0 ].reg = this->get_register ( reg, instr.rex_r );
+			instr.operands[ 1 ] = rm_operand;
+		}
+		else
+		{
+			instr.operands[ 0 ] = rm_operand;
+			instr.operands[ 1 ].type = operand_type::reg;
+			instr.operands[ 1 ].reg = this->get_register ( reg, instr.rex_r );
+		}
+
+		if ( instr.opcode == 0x10 || instr.opcode == 0x12 )
+		{
+			instr.operands[ 0 ].size = operand_size::byte;
+			instr.operands[ 1 ].size = operand_size::byte;
+		}
+		else
+		{
+			instr.operands[ 0 ].size = instr.rex_w ? operand_size::qword : ( instr.has_operand_size ? operand_size::word : operand_size::dword );
+			instr.operands[ 1 ].size = instr.rex_w ? operand_size::qword : ( instr.has_operand_size ? operand_size::word : operand_size::dword );
+		}
+
+		instr.operand_count = 2;
+		instr.length = static_cast< std::uint8_t >( offset );
+		return true;
+	}
+
+	if ( instr.opcode == 0x80 || ( instr.opcode == 0x82 && instr.is_32 ) )
 	{
 		operand rm_operand;
 		if ( !this->parse_modrm ( bytes, offset, max_length, instr, rm_operand ) )
@@ -3825,6 +3867,36 @@ inline auto decoder::decode_two_byte ( const std::uint8_t* bytes, std::size_t& o
 		return true;
 	}
 
+	if ( second_byte == 0xC3 )
+	{
+		operand rm_operand;
+		if ( !this->parse_modrm ( bytes, offset, max_length, instr, rm_operand ) )
+		{
+			return false;
+		}
+
+		if ( rm_operand.type != operand_type::mem )
+		{
+			return false;
+		}
+
+		const auto reg = ( instr.modrm_byte >> 3 ) & 0x07;
+		const auto op_size = instr.rex_w ? operand_size::qword : operand_size::dword;
+
+		instr.type = instruction_type::movnti;
+
+		instr.operands[ 0 ] = rm_operand;
+		instr.operands[ 0 ].size = op_size;
+
+		instr.operands[ 1 ].type = operand_type::reg;
+		instr.operands[ 1 ].reg = this->get_register ( reg, instr.rex_r );
+		instr.operands[ 1 ].size = op_size;
+
+		instr.operand_count = 2;
+		instr.length = static_cast< std::uint8_t >( offset );
+		return true;
+	}
+
 	return false;
 }
 
@@ -6240,6 +6312,37 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 			return true;
 		}
 
+		case 0x1C:
+		case 0x1D:
+		{
+			instr.type = instruction_type::sbb;
+
+			instr.operands[ 0 ].type = operand_type::reg;
+			instr.operands[ 0 ].reg = 0;
+
+			instr.operands[ 1 ].type = operand_type::imm;
+
+			if ( instr.opcode == 0x1C )
+			{
+				instr.operands[ 0 ].size = operand_size::byte;
+				instr.operands[ 1 ].imm = bytes[ offset++ ];
+				instr.operands[ 1 ].size = operand_size::byte;
+			}
+			else
+			{
+				instr.operands[ 0 ].size = instr.rex_w ? operand_size::qword : ( instr.has_operand_size ? operand_size::word : operand_size::dword );
+				std::int32_t imm32 = 0;
+				std::memcpy ( &imm32, &bytes[ offset ], 4 );
+				offset += 4;
+				instr.operands[ 1 ].imm = static_cast< std::int64_t > ( imm32 );
+				instr.operands[ 1 ].size = operand_size::dword;
+			}
+
+			instr.operand_count = 2;
+			instr.length = static_cast< std::uint8_t >( offset );
+			return true;
+		}
+
 		case 0x0C:
 		case 0x0D:
 		{
@@ -6573,6 +6676,7 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 		case 0x00: case 0x01: case 0x02: case 0x03:
 		case 0x08: case 0x0A:
 		case 0x09: case 0x0B:
+		case 0x10: case 0x11: case 0x12: case 0x13:
 		case 0x18: case 0x19: case 0x1A: case 0x1B:
 		case 0x20: case 0x21: case 0x22: case 0x23:
 		case 0x28: case 0x29: case 0x2A: case 0x2B:
@@ -6580,7 +6684,7 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 		case 0x38:
 		case 0x3A: case 0x39: case 0x3B:
 		case 0x3C:
-		case 0x80:
+		case 0x80: case 0x82:
 		case 0x81: case 0x83:
 		case 0x84: case 0x85:
 		case 0xC0: case 0xC1: case 0xD1:
@@ -6843,6 +6947,22 @@ inline auto decoder::decode_impl ( const std::uint8_t* bytes, std::size_t max_le
 		case 0xF9:
 		{
 			instr.type = instruction_type::stc;
+			instr.operand_count = 0;
+			instr.length = static_cast< std::uint8_t >( offset );
+			return true;
+		}
+
+		case 0xFA:
+		{
+			instr.type = instruction_type::cli;
+			instr.operand_count = 0;
+			instr.length = static_cast< std::uint8_t >( offset );
+			return true;
+		}
+
+		case 0xFB:
+		{
+			instr.type = instruction_type::sti;
 			instr.operand_count = 0;
 			instr.length = static_cast< std::uint8_t >( offset );
 			return true;

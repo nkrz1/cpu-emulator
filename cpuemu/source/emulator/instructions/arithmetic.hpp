@@ -8,7 +8,60 @@
 
 #if defined(_MSC_VER)
 #include <intrin.h>
+#if defined(_M_X64) || defined(_M_ARM64)
 #pragma intrinsic(_umul128, _mul128)
+#else
+namespace portable_mul
+{
+	inline auto umul128 ( std::uint64_t a, std::uint64_t b, std::uint64_t* high ) -> std::uint64_t
+	{
+		const std::uint64_t a_lo = a & 0xFFFFFFFFULL;
+		const std::uint64_t a_hi = a >> 32;
+		const std::uint64_t b_lo = b & 0xFFFFFFFFULL;
+		const std::uint64_t b_hi = b >> 32;
+
+		const std::uint64_t p0 = a_lo * b_lo;
+		const std::uint64_t p1 = a_lo * b_hi;
+		const std::uint64_t p2 = a_hi * b_lo;
+		const std::uint64_t p3 = a_hi * b_hi;
+
+		const std::uint64_t mid = ( p0 >> 32 ) + ( p1 & 0xFFFFFFFFULL ) + ( p2 & 0xFFFFFFFFULL );
+		const std::uint64_t low = ( p0 & 0xFFFFFFFFULL ) | ( mid << 32 );
+		const std::uint64_t hi = p3 + ( p1 >> 32 ) + ( p2 >> 32 ) + ( mid >> 32 );
+
+		if ( high != nullptr )
+		{
+			*high = hi;
+		}
+		return low;
+	}
+
+	inline auto mul128 ( std::int64_t a, std::int64_t b, std::int64_t* high ) -> std::int64_t
+	{
+		std::uint64_t hi = 0;
+		const std::uint64_t low = umul128 ( static_cast< std::uint64_t > ( a ), static_cast< std::uint64_t > ( b ), &hi );
+
+		if ( ( a < 0 ) != ( b < 0 ) )
+		{
+			const std::uint64_t neg_low = ~low + 1;
+			const std::uint64_t neg_hi = ~hi + ( neg_low == 0 ? 1ULL : 0ULL );
+			if ( high != nullptr )
+			{
+				*high = static_cast< std::int64_t > ( neg_hi );
+			}
+			return static_cast< std::int64_t > ( neg_low );
+		}
+
+		if ( high != nullptr )
+		{
+			*high = static_cast< std::int64_t > ( hi );
+		}
+		return static_cast< std::int64_t > ( low );
+	}
+}
+#define _umul128 portable_mul::umul128
+#define _mul128 portable_mul::mul128
+#endif
 #endif
 
 namespace instructions
@@ -262,6 +315,7 @@ namespace instructions
 			}
 
 			cpu.update_flags_zsp ( result, operand.size );
+			cpu.update_af_add ( value, 1, 0 );
 
 			if ( operand.type == operand_type::reg )
 			{
@@ -327,6 +381,7 @@ namespace instructions
 			}
 
 			cpu.update_flags_zsp ( result, operand.size );
+			cpu.update_af_sub ( value, 1, 0 );
 
 			if ( operand.type == operand_type::reg )
 			{
@@ -386,6 +441,7 @@ namespace instructions
 			cpu.set_flag ( cpu_state::flag_cf, value != 0 );
 			cpu.set_flag ( cpu_state::flag_of, ( value & mask ) == sign_bit );
 			cpu.update_flags_zsp ( result, operand.size );
+			cpu.update_af_sub ( 0, value, 0 );
 
 			if ( operand.type == operand_type::reg )
 			{
@@ -470,6 +526,7 @@ namespace instructions
 			const std::uint64_t result = raw_sum & mask;
 
 			cpu.update_flags_zsp ( result, dst.size );
+			cpu.update_af_add ( a, b, 0 );
 			cpu.set_flag ( cpu_state::flag_cf, carry_out );
 			cpu.set_flag ( cpu_state::flag_of, ( ( ~( a ^ b ) ) & ( a ^ result ) & sign_bit ) != 0 );
 
@@ -568,6 +625,7 @@ namespace instructions
 			}
 
 			cpu.update_flags_zsp ( result, dst.size );
+			cpu.update_af_add ( a, b, carry );
 			cpu.set_flag ( cpu_state::flag_cf, carry_out );
 			cpu.set_flag ( cpu_state::flag_of, ( ( ~( a ^ b ) ) & ( a ^ result ) & sign_bit ) != 0 );
 
@@ -651,6 +709,7 @@ namespace instructions
 			const std::uint64_t result = ( dst_value - src_value ) & mask;
 
 			cpu.update_flags_zsp ( result, dst.size );
+			cpu.update_af_sub ( dst_value, src_value, 0 );
 
 			cpu.set_flag ( cpu_state::flag_cf, dst_value < src_value );
 
@@ -742,6 +801,7 @@ namespace instructions
 			const std::uint64_t result = ( partial - carry ) & mask;
 
 			cpu.update_flags_zsp ( result, dst.size );
+			cpu.update_af_sub ( a, b, carry );
 			cpu.set_flag ( cpu_state::flag_cf, borrow_out );
 			cpu.set_flag ( cpu_state::flag_of, ( ( a ^ b ) & ( a ^ result ) & sign_bit ) != 0 );
 
@@ -1733,6 +1793,7 @@ namespace instructions
 			const std::uint64_t result = ( dst_value - src_value ) & mask;
 
 			cpu.update_flags_zsp ( result, dst.size );
+			cpu.update_af_sub ( dst_value, src_value, 0 );
 
 			cpu.set_flag ( cpu_state::flag_cf, dst_value < src_value );
 

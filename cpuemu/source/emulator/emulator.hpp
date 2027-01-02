@@ -365,6 +365,16 @@ inline auto emulator::execute ( const instruction& instr ) -> bool
 			return instructions::flags::std_instr ( this->m_cpu, instr );
 		}
 
+		case instruction_type::cli:
+		{
+			return instructions::flags::cli ( this->m_cpu, instr );
+		}
+
+		case instruction_type::sti:
+		{
+			return instructions::flags::sti ( this->m_cpu, instr );
+		}
+
 		case instruction_type::lahf:
 		{
 			return instructions::flags::lahf ( this->m_cpu, instr );
@@ -1477,6 +1487,11 @@ inline auto emulator::execute ( const instruction& instr ) -> bool
 		case instruction_type::xlat:
 		{
 			return instructions::xlat::execute ( this->m_cpu, this->m_memory, instr );
+		}
+
+		case instruction_type::movnti:
+		{
+			return instructions::movnti::execute ( this->m_cpu, this->m_memory, instr );
 		}
 
 		case instruction_type::enter:

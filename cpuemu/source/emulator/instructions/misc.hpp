@@ -342,6 +342,18 @@ namespace instructions
 			return true;
 		}
 
+		inline auto cli ( cpu_state& cpu, const instruction& ) -> bool
+		{
+			cpu.set_flag ( cpu_state::flag_if, false );
+			return true;
+		}
+
+		inline auto sti ( cpu_state& cpu, const instruction& ) -> bool
+		{
+			cpu.set_flag ( cpu_state::flag_if, true );
+			return true;
+		}
+
 		inline auto lahf ( cpu_state& cpu, const instruction& ) -> bool
 		{
 			const std::uint64_t value =
@@ -610,6 +622,29 @@ namespace instructions
 			cpu.set_flag ( cpu_state::flag_df, ( value & ( 1ULL << 10 ) ) != 0 );
 			cpu.set_flag ( cpu_state::flag_of, ( value & ( 1ULL << 11 ) ) != 0 );
 			return true;
+		}
+	}
+
+	namespace movnti
+	{
+		inline auto execute ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool
+		{
+			if ( instr.operand_count < 2 )
+			{
+				return false;
+			}
+
+			const auto& dst = instr.operands[ 0 ];
+			const auto& src = instr.operands[ 1 ];
+
+			if ( src.type != operand_type::reg || dst.type != operand_type::mem )
+			{
+				return false;
+			}
+
+			std::uint64_t value = cpu.read_gpr ( src.reg );
+			const auto address = cpu.calculate_memory_address ( dst.mem, instr );
+			return mem.write ( address, &value, static_cast< std::size_t > ( dst.size ) );
 		}
 	}
 
