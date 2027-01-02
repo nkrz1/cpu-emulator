@@ -2237,7 +2237,14 @@ namespace instructions
 
 			std::uint64_t result = ( ( value << count ) | ( value >> ( bits - count ) ) ) & mask;
 
-			cpu.set_flag ( cpu_state::flag_cf, ( result & 1ULL ) != 0 );
+			const bool lsb = ( result & 1ULL ) != 0;
+			cpu.set_flag ( cpu_state::flag_cf, lsb );
+
+			if ( count == 1 )
+			{
+				const bool msb = ( ( result >> ( bits - 1 ) ) & 1ULL ) != 0;
+				cpu.set_flag ( cpu_state::flag_of, msb != lsb );
+			}
 
 			if ( dst.type == operand_type::reg )
 			{
@@ -2312,7 +2319,14 @@ namespace instructions
 
 			std::uint64_t result = ( ( value >> count ) | ( value << ( bits - count ) ) ) & mask;
 
-			cpu.set_flag ( cpu_state::flag_cf, ( ( result >> ( bits - 1 ) ) & 1ULL ) != 0 );
+			const bool msb = ( ( result >> ( bits - 1 ) ) & 1ULL ) != 0;
+			cpu.set_flag ( cpu_state::flag_cf, msb );
+
+			if ( count == 1 )
+			{
+				const bool second = ( ( result >> ( bits - 2 ) ) & 1ULL ) != 0;
+				cpu.set_flag ( cpu_state::flag_of, msb != second );
+			}
 
 			if ( dst.type == operand_type::reg )
 			{
@@ -2374,6 +2388,7 @@ namespace instructions
 			const int bits = static_cast< int >( dst.size ) * 8;
 			const std::uint64_t mask = ( bits == 64 ) ? ~0ULL : ( ( 1ULL << bits ) - 1ULL );
 			value &= mask;
+			count &= ( bits == 64 ) ? 0x3F : 0x1F;
 
 			if ( count != 0 )
 			{
@@ -2390,6 +2405,13 @@ namespace instructions
 				}
 
 				cpu.set_flag ( cpu_state::flag_cf, carry );
+
+				if ( count == 1 )
+				{
+					const bool msb = ( ( result >> ( bits - 1 ) ) & 1ULL ) != 0;
+					cpu.set_flag ( cpu_state::flag_of, msb != carry );
+				}
+
 				value = result;
 			}
 
@@ -2453,6 +2475,7 @@ namespace instructions
 			const int bits = static_cast< int >( dst.size ) * 8;
 			const std::uint64_t mask = ( bits == 64 ) ? ~0ULL : ( ( 1ULL << bits ) - 1ULL );
 			value &= mask;
+			count &= ( bits == 64 ) ? 0x3F : 0x1F;
 
 			if ( count != 0 )
 			{
@@ -2469,6 +2492,14 @@ namespace instructions
 				}
 
 				cpu.set_flag ( cpu_state::flag_cf, carry );
+
+				if ( count == 1 )
+				{
+					const bool msb = ( ( result >> ( bits - 1 ) ) & 1ULL ) != 0;
+					const bool second = ( ( result >> ( bits - 2 ) ) & 1ULL ) != 0;
+					cpu.set_flag ( cpu_state::flag_of, msb != second );
+				}
+
 				value = result;
 			}
 
@@ -2489,6 +2520,54 @@ namespace instructions
 		}
 	}
 
+	namespace bit_util
+	{
+		inline auto memory_bit_location ( const cpu_state& cpu, const memory_operand& mem, const instruction& instr,
+			std::uint64_t raw_index, operand_size index_size, operand_size element_size,
+			std::uint64_t& address, int& bit ) -> void
+		{
+			std::int64_t index = 0;
+
+			if ( index_size == operand_size::byte )
+			{
+				index = static_cast< std::int8_t > ( raw_index & 0xFFULL );
+			}
+			else if ( index_size == operand_size::word )
+			{
+				index = static_cast< std::int16_t > ( raw_index & 0xFFFFULL );
+			}
+			else if ( index_size == operand_size::dword )
+			{
+				index = static_cast< std::int32_t > ( raw_index & 0xFFFFFFFFULL );
+			}
+			else
+			{
+				index = static_cast< std::int64_t > ( raw_index );
+			}
+
+			const int bits = static_cast< int >( element_size ) * 8;
+			std::int64_t element = index / bits;
+			int bit_in_element = static_cast< int > ( index % bits );
+
+			if ( bit_in_element < 0 )
+			{
+				bit_in_element += bits;
+				element -= 1;
+			}
+
+			std::uint64_t target = cpu.calculate_memory_address ( mem, instr ) +
+				static_cast< std::uint64_t > ( element * static_cast< std::int64_t >( element_size ) );
+
+			if ( instr.is_32 || instr.has_address_size )
+			{
+				target &= 0xFFFFFFFFULL;
+			}
+
+			address = target;
+			bit = bit_in_element;
+		}
+	}
+
 	namespace bt
 	{
 		inline auto execute ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool
@@ -2500,24 +2579,6 @@ namespace instructions
 
 			const auto& dst = instr.operands[ 0 ];
 			const auto& src = instr.operands[ 1 ];
-
-			std::uint64_t value = 0;
-			if ( dst.type == operand_type::reg )
-			{
-				value = cpu.read_gpr ( dst.reg );
-			}
-			else if ( dst.type == operand_type::mem )
-			{
-				const auto address = cpu.calculate_memory_address ( dst.mem, instr );
-				if ( !mem.read ( address, &value, static_cast< int >( dst.size ) ) )
-				{
-					return false;
-				}
-			}
-			else
-			{
-				return false;
-			}
 
 			std::uint64_t bit_index = 0;
 			if ( src.type == operand_type::imm )
@@ -2534,7 +2595,39 @@ namespace instructions
 			}
 
 			const int bits = static_cast< int >( dst.size ) * 8;
-			bit_index = bit_index % bits;
+			std::uint64_t value = 0;
+			std::uint64_t address = 0;
+
+			if ( dst.type == operand_type::reg )
+			{
+				value = cpu.read_gpr ( dst.reg );
+				bit_index %= static_cast< std::uint64_t >( bits );
+			}
+			else if ( dst.type == operand_type::mem )
+			{
+				int bit = 0;
+
+				if ( src.type == operand_type::imm )
+				{
+					address = cpu.calculate_memory_address ( dst.mem, instr );
+					bit = static_cast< int > ( bit_index % static_cast< std::uint64_t >( bits ) );
+				}
+				else
+				{
+					bit_util::memory_bit_location ( cpu, dst.mem, instr, bit_index, src.size, dst.size, address, bit );
+				}
+
+				if ( !mem.read ( address, &value, static_cast< int >( dst.size ) ) )
+				{
+					return false;
+				}
+
+				bit_index = static_cast< std::uint64_t >( bit );
+			}
+			else
+			{
+				return false;
+			}
 
 			const bool bit_value = ( value >> bit_index ) & 1;
 			cpu.set_flag ( cpu_state::flag_cf, bit_value );
@@ -2555,24 +2648,6 @@ namespace instructions
 			const auto& dst = instr.operands[ 0 ];
 			const auto& src = instr.operands[ 1 ];
 
-			std::uint64_t value = 0;
-			if ( dst.type == operand_type::reg )
-			{
-				value = cpu.read_gpr ( dst.reg );
-			}
-			else if ( dst.type == operand_type::mem )
-			{
-				const auto address = cpu.calculate_memory_address ( dst.mem, instr );
-				if ( !mem.read ( address, &value, static_cast< int >( dst.size ) ) )
-				{
-					return false;
-				}
-			}
-			else
-			{
-				return false;
-			}
-
 			std::uint64_t bit_index = 0;
 			if ( src.type == operand_type::imm )
 			{
@@ -2588,7 +2663,39 @@ namespace instructions
 			}
 
 			const int bits = static_cast< int >( dst.size ) * 8;
-			bit_index = bit_index % bits;
+			std::uint64_t value = 0;
+			std::uint64_t address = 0;
+
+			if ( dst.type == operand_type::reg )
+			{
+				value = cpu.read_gpr ( dst.reg );
+				bit_index %= static_cast< std::uint64_t >( bits );
+			}
+			else if ( dst.type == operand_type::mem )
+			{
+				int bit = 0;
+
+				if ( src.type == operand_type::imm )
+				{
+					address = cpu.calculate_memory_address ( dst.mem, instr );
+					bit = static_cast< int > ( bit_index % static_cast< std::uint64_t >( bits ) );
+				}
+				else
+				{
+					bit_util::memory_bit_location ( cpu, dst.mem, instr, bit_index, src.size, dst.size, address, bit );
+				}
+
+				if ( !mem.read ( address, &value, static_cast< int >( dst.size ) ) )
+				{
+					return false;
+				}
+
+				bit_index = static_cast< std::uint64_t >( bit );
+			}
+			else
+			{
+				return false;
+			}
 
 			const bool bit_value = ( value >> bit_index ) & 1;
 			cpu.set_flag ( cpu_state::flag_cf, bit_value );
@@ -2597,11 +2704,10 @@ namespace instructions
 
 			if ( dst.type == operand_type::reg )
 			{
-				cpu.write_gpr ( dst.reg, value );
+				cpu.write_gpr_sized ( dst.reg, value, dst.size );
 			}
 			else if ( dst.type == operand_type::mem )
 			{
-				const auto address = cpu.calculate_memory_address ( dst.mem, instr );
 				if ( !mem.write ( address, &value, static_cast< int >( dst.size ) ) )
 				{
 					return false;
@@ -2624,24 +2730,6 @@ namespace instructions
 			const auto& dst = instr.operands[ 0 ];
 			const auto& src = instr.operands[ 1 ];
 
-			std::uint64_t value = 0;
-			if ( dst.type == operand_type::reg )
-			{
-				value = cpu.read_gpr ( dst.reg );
-			}
-			else if ( dst.type == operand_type::mem )
-			{
-				const auto address = cpu.calculate_memory_address ( dst.mem, instr );
-				if ( !mem.read ( address, &value, static_cast< int >( dst.size ) ) )
-				{
-					return false;
-				}
-			}
-			else
-			{
-				return false;
-			}
-
 			std::uint64_t bit_index = 0;
 			if ( src.type == operand_type::imm )
 			{
@@ -2657,7 +2745,39 @@ namespace instructions
 			}
 
 			const int bits = static_cast< int >( dst.size ) * 8;
-			bit_index = bit_index % bits;
+			std::uint64_t value = 0;
+			std::uint64_t address = 0;
+
+			if ( dst.type == operand_type::reg )
+			{
+				value = cpu.read_gpr ( dst.reg );
+				bit_index %= static_cast< std::uint64_t >( bits );
+			}
+			else if ( dst.type == operand_type::mem )
+			{
+				int bit = 0;
+
+				if ( src.type == operand_type::imm )
+				{
+					address = cpu.calculate_memory_address ( dst.mem, instr );
+					bit = static_cast< int > ( bit_index % static_cast< std::uint64_t >( bits ) );
+				}
+				else
+				{
+					bit_util::memory_bit_location ( cpu, dst.mem, instr, bit_index, src.size, dst.size, address, bit );
+				}
+
+				if ( !mem.read ( address, &value, static_cast< int >( dst.size ) ) )
+				{
+					return false;
+				}
+
+				bit_index = static_cast< std::uint64_t >( bit );
+			}
+			else
+			{
+				return false;
+			}
 
 			const bool bit_value = ( value >> bit_index ) & 1;
 			cpu.set_flag ( cpu_state::flag_cf, bit_value );
@@ -2666,11 +2786,10 @@ namespace instructions
 
 			if ( dst.type == operand_type::reg )
 			{
-				cpu.write_gpr ( dst.reg, value );
+				cpu.write_gpr_sized ( dst.reg, value, dst.size );
 			}
 			else if ( dst.type == operand_type::mem )
 			{
-				const auto address = cpu.calculate_memory_address ( dst.mem, instr );
 				if ( !mem.write ( address, &value, static_cast< int >( dst.size ) ) )
 				{
 					return false;
@@ -2693,24 +2812,6 @@ namespace instructions
 			const auto& dst = instr.operands[ 0 ];
 			const auto& src = instr.operands[ 1 ];
 
-			std::uint64_t value = 0;
-			if ( dst.type == operand_type::reg )
-			{
-				value = cpu.read_gpr ( dst.reg );
-			}
-			else if ( dst.type == operand_type::mem )
-			{
-				const auto address = cpu.calculate_memory_address ( dst.mem, instr );
-				if ( !mem.read ( address, &value, static_cast< int >( dst.size ) ) )
-				{
-					return false;
-				}
-			}
-			else
-			{
-				return false;
-			}
-
 			std::uint64_t bit_index = 0;
 			if ( src.type == operand_type::imm )
 			{
@@ -2726,7 +2827,39 @@ namespace instructions
 			}
 
 			const int bits = static_cast< int >( dst.size ) * 8;
-			bit_index = bit_index % bits;
+			std::uint64_t value = 0;
+			std::uint64_t address = 0;
+
+			if ( dst.type == operand_type::reg )
+			{
+				value = cpu.read_gpr ( dst.reg );
+				bit_index %= static_cast< std::uint64_t >( bits );
+			}
+			else if ( dst.type == operand_type::mem )
+			{
+				int bit = 0;
+
+				if ( src.type == operand_type::imm )
+				{
+					address = cpu.calculate_memory_address ( dst.mem, instr );
+					bit = static_cast< int > ( bit_index % static_cast< std::uint64_t >( bits ) );
+				}
+				else
+				{
+					bit_util::memory_bit_location ( cpu, dst.mem, instr, bit_index, src.size, dst.size, address, bit );
+				}
+
+				if ( !mem.read ( address, &value, static_cast< int >( dst.size ) ) )
+				{
+					return false;
+				}
+
+				bit_index = static_cast< std::uint64_t >( bit );
+			}
+			else
+			{
+				return false;
+			}
 
 			const bool bit_value = ( value >> bit_index ) & 1;
 			cpu.set_flag ( cpu_state::flag_cf, bit_value );
@@ -2735,11 +2868,10 @@ namespace instructions
 
 			if ( dst.type == operand_type::reg )
 			{
-				cpu.write_gpr ( dst.reg, value );
+				cpu.write_gpr_sized ( dst.reg, value, dst.size );
 			}
 			else if ( dst.type == operand_type::mem )
 			{
-				const auto address = cpu.calculate_memory_address ( dst.mem, instr );
 				if ( !mem.write ( address, &value, static_cast< int >( dst.size ) ) )
 				{
 					return false;
@@ -2987,6 +3119,11 @@ namespace instructions
 
 			if ( !condition )
 			{
+				if ( dst.type == operand_type::reg )
+				{
+					cpu.write_gpr_sized ( dst.reg, cpu.read_gpr ( dst.reg ), dst.size );
+				}
+
 				return true;
 			}
 

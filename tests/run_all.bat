@@ -23,6 +23,14 @@ if exist "%~dp0run_exception_tests.ps1" (
     echo run_exception_tests.ps1 not found, skipped.
 )
 
+echo === Feature tests ===
+if exist "%~dp0run_feature_tests.ps1" (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0run_feature_tests.ps1"
+    if errorlevel 1 set FAILED=1
+) else (
+    echo run_feature_tests.ps1 not found, skipped.
+)
+
 echo === CLI tests ===
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0run_tests.ps1"
 if errorlevel 1 set FAILED=1

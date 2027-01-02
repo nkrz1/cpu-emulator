@@ -33,6 +33,7 @@ public:
 	static constexpr std::uint8_t flag_af = 4;
 	static constexpr std::uint8_t flag_zf = 6;
 	static constexpr std::uint8_t flag_sf = 7;
+	static constexpr std::uint8_t flag_tf = 8;
 	static constexpr std::uint8_t flag_if = 9;
 	static constexpr std::uint8_t flag_df = 10;
 	static constexpr std::uint8_t flag_of = 11;

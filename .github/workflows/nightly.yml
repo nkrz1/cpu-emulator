@@ -1,0 +1,180 @@
+name: Nightly
+
+on:
+  schedule:
+    # Daily at 03:00 UTC.
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      fuzz_decode:
+        description: 'Decode fuzzer iterations'
+        required: false
+        default: '100000'
+      fuzz_x32:
+        description: 'x32 differential fuzz programs'
+        required: false
+        default: '20000'
+      fuzz_x64:
+        description: 'x64 differential fuzz programs'
+        required: false
+        default: '50000'
+      coverage_fuzz:
+        description: 'Decode fuzzer iterations for the coverage run'
+        required: false
+        default: '2000'
+
+jobs:
+  fuzz:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find MSBuild and toolset
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found" }
+          $root = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $root) { throw "No Visual Studio with C++ tools found" }
+          $msbuild = Join-Path $root 'MSBuild\Current\Bin\MSBuild.exe'
+          if (-not (Test-Path $msbuild)) { throw "MSBuild.exe not found under $root" }
+          $toolset = 'v143'
+          $toolsDir = Join-Path $root 'VC\Tools\MSVC'
+          if (Test-Path $toolsDir) {
+            $latestTools = Get-ChildItem $toolsDir -Directory | Sort-Object Name -Descending | Select-Object -First 1
+            if ($latestTools -and $latestTools.Name -match '^14\.(\d+)') {
+              if ([int]$Matches[1] -ge 50) { $toolset = 'v145' }
+            }
+          }
+          "MSBUILD=$msbuild" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "TOOLSET=$toolset" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Write-Host "MSBuild: $msbuild (toolset $toolset)"
+
+      - name: Build Release x64
+        shell: cmd
+        run: '"%MSBUILD%" cpuemu.slnx /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=%TOOLSET% /nologo /v:minimal'
+
+      - name: Run all test suites
+        shell: cmd
+        run: tests\run_all.bat
+
+      - name: Long fuzzing
+        shell: pwsh
+        run: |
+          $decode = if ('${{ inputs.fuzz_decode }}') { '${{ inputs.fuzz_decode }}' } else { '100000' }
+          $x32 = if ('${{ inputs.fuzz_x32 }}') { '${{ inputs.fuzz_x32 }}' } else { '20000' }
+          $x64 = if ('${{ inputs.fuzz_x64 }}') { '${{ inputs.fuzz_x64 }}' } else { '50000' }
+          $logs = Join-Path $env:RUNNER_TEMP 'fuzz-logs'
+          New-Item -ItemType Directory -Force -Path $logs | Out-Null
+          $summary = @("## Nightly fuzzing", "", "- decode iterations: $decode", "- x32 programs: $x32", "- x64 programs: $x64", "")
+          $failed = $false
+
+          # run_fuzz.bat <decode iters> <x32 programs>; it also runs the x64
+          # fuzzer with the same second argument.
+          $decodeLog = Join-Path $logs 'fuzz-decode-x32.log'
+          & cmd /c "tests\run_fuzz.bat $decode $x32 2>&1" | Tee-Object -FilePath $decodeLog | Out-Host
+          if ($LASTEXITCODE -ne 0) {
+            $failed = $true
+            $summary += "- decode/x32: FAILED (exit $LASTEXITCODE)"
+          } else {
+            $summary += "- decode/x32: passed"
+          }
+
+          # run_fuzz_x64.bat <programs> [seed]
+          $x64Log = Join-Path $logs 'fuzz-x64.log'
+          & cmd /c "tests\run_fuzz_x64.bat $x64 2>&1" | Tee-Object -FilePath $x64Log | Out-Host
+          if ($LASTEXITCODE -ne 0) {
+            $failed = $true
+            $summary += "- x64: FAILED (exit $LASTEXITCODE)"
+          } else {
+            $summary += "- x64: passed"
+          }
+
+          $summary | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          if ($failed) { throw "Nightly fuzzing failed" }
+
+      - name: Upload fuzz logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-fuzz-logs-${{ github.run_id }}
+          path: ${{ runner.temp }}/fuzz-logs
+          if-no-files-found: warn
+
+  coverage-trend:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure LLVM coverage tools
+        shell: pwsh
+        run: |
+          $dirs = @(
+            (Join-Path ${env:ProgramFiles} 'LLVM\bin')
+          )
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (Test-Path $vswhere) {
+            $root = & $vswhere -latest -products * -property installationPath 2>$null | Select-Object -First 1
+            if ($root) { $dirs += (Join-Path $root 'VC\Tools\Llvm\x64\bin') }
+          }
+          $found = $false
+          foreach ($d in $dirs) {
+            if ((Test-Path (Join-Path $d 'clang-cl.exe')) -and (Test-Path (Join-Path $d 'llvm-cov.exe')) -and (Test-Path (Join-Path $d 'llvm-profdata.exe'))) {
+              $found = $true
+              Write-Host "LLVM tools found in $d"
+            }
+          }
+          if (-not $found) {
+            Write-Host 'LLVM tools not found, installing LLVM with Chocolatey...'
+            choco install llvm --no-progress -y
+          }
+
+      - name: Measure code coverage
+        shell: pwsh
+        run: |
+          $iters = if ('${{ inputs.coverage_fuzz }}') { '${{ inputs.coverage_fuzz }}' } else { '2000' }
+          $out = Join-Path $env:RUNNER_TEMP 'cpuemu-coverage'
+          & ./scripts/coverage.ps1 -OutDir $out -FuzzIterations ([int]$iters)
+          $code = $LASTEXITCODE
+          $report = Join-Path $out 'report.txt'
+          $total = $null
+          $lineCover = $null
+          if (Test-Path $report) {
+            $total = (Get-Content $report | Where-Object { $_ -match '^\s*TOTAL\s' } | Select-Object -First 1)
+            if ($total) {
+              $parts = ($total.Trim() -split '\s+')
+              # TOTAL regions miss cover functions miss cover lines miss cover branches miss cover
+              if ($parts.Count -ge 10) { $lineCover = $parts[9] }
+              if (-not $lineCover -or $lineCover -notmatch '%') {
+                $m = [regex]::Match($total, '(\d+(?:\.\d+)?%)')
+                if ($m.Success) { $lineCover = $m.Groups[1].Value }
+              }
+            }
+          }
+          $summary = @(
+            "## Nightly coverage trend ($(Get-Date -Format 'yyyy-MM-dd'))",
+            "",
+            "- Fuzz iterations (decode): $iters",
+            "- Line coverage: $(if ($lineCover) { $lineCover } else { 'unknown' })",
+            "- Total: $($total -replace '\s+', ' ')",
+            "",
+            '```',
+            (Get-Content $report -ErrorAction SilentlyContinue | Out-String),
+            '```',
+            ''
+          )
+          $summary | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          Write-Host "Line coverage: $lineCover"
+          exit $code
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-coverage-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/cpuemu-coverage/report.txt
+            ${{ runner.temp }}/cpuemu-coverage/html
+          if-no-files-found: warn

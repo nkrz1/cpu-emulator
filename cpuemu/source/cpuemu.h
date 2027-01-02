@@ -80,6 +80,20 @@ typedef bool (*cpuemu_read_fn)(void* user, uint64_t address, void* buffer, size_
 typedef bool (*cpuemu_write_fn)(void* user, uint64_t address, const void* buffer, size_t length);
 typedef void (*cpuemu_step_fn)(void* user, uint64_t rip, const uint8_t* bytes, uint8_t length, uint32_t type);
 
+/*
+ * Flat memory region for cpuemu_run_memory_flat / cpuemu_run_memory_flat_ex.
+ * Accesses inside [base, base + size) read from / write to data directly.
+ * If writable is 0, writes fail like a refused callback write (#PF, error
+ * code 6). Out-of-range accesses fail like a refused callback access.
+ */
+typedef struct cpuemu_memory
+{
+	uint8_t* data;
+	uint64_t base;
+	size_t size;
+	int writable;
+} cpuemu_memory;
+
 typedef struct cpuemu_cpu_state
 {
 	uint64_t gpr[16];   /* 0=rax 1=rcx 2=rdx 3=rbx 4=rsp 5=rbp 6=rsi 7=rdi 8..15=r8..r15 */
@@ -107,10 +121,11 @@ typedef enum cpuemu_exception_vector
 {
 	CPUEMU_EXCEPTION_NONE = -1,
 	CPUEMU_EXCEPTION_DIVIDE_ERROR = 0,   /* #DE: div/idiv by zero or quotient overflow */
+	CPUEMU_EXCEPTION_DEBUG = 1,          /* #DB: trap flag (TF) single-step, raised after the instruction, saved RIP = next instruction */
 	CPUEMU_EXCEPTION_BREAKPOINT = 3,     /* #BP: int3 (0xCC) */
 	CPUEMU_EXCEPTION_OVERFLOW = 4,       /* #OF: into with OF=1 */
 	CPUEMU_EXCEPTION_INVALID_OPCODE = 6, /* #UD: ud2, invalid bytes or unsupported instruction */
-	CPUEMU_EXCEPTION_GENERAL_PROTECTION = 13, /* #GP: hlt, cli/sti */
+	CPUEMU_EXCEPTION_GENERAL_PROTECTION = 13, /* #GP: hlt, cli/sti, in/out */
 	CPUEMU_EXCEPTION_PAGE_FAULT = 14     /* #PF: memory access refused by a callback; error code = (write?2:0) | 4 */
 } cpuemu_exception_vector;
 
@@ -165,6 +180,37 @@ CPUEMU_API cpuemu_run_result2 cpuemu_step(
 	void* user,
 	cpuemu_cpu_state* state,
 	size_t max_instructions);
+
+/*
+ * Buffer-backed variants of cpuemu_run_memory / cpuemu_run_memory_ex. Memory
+ * comes from a cpuemu_memory region (no callbacks per access). step_fn,
+ * initial, stop_address, max_instructions, results and exception rules are
+ * the same as cpuemu_run_memory.
+ */
+CPUEMU_API cpuemu_run_result2 cpuemu_run_memory_flat(
+	const cpuemu_memory* memory, cpuemu_step_fn step_fn,
+	void* user,
+	const cpuemu_cpu_state* initial,
+	uint64_t stop_address,
+	size_t max_instructions);
+
+CPUEMU_API cpuemu_run_result2 cpuemu_run_memory_flat_ex(
+	const cpuemu_memory* memory, cpuemu_step_fn step_fn,
+	cpuemu_exception_fn exception_fn,
+	void* user,
+	const cpuemu_cpu_state* initial,
+	uint64_t stop_address,
+	size_t max_instructions);
+
+/*
+ * Trap flag (TF, rflags bit 8): after each executed instruction a #DB
+ * (vector 1, no error code) is raised with saved RIP = next instruction. The
+ * instruction counts in executed. When the exception is delivered to
+ * exception_handler, TF is cleared before the handler runs and the pushed
+ * rflags still has TF set. With exception_handler = 0 the run stops with
+ * CPUEMU_STOP_EXCEPTION, vector 1, and executed counts the trapping
+ * instruction. #DB is not generated for hardware breakpoints.
+ */
 
 #ifdef __cplusplus
 }
@@ -233,6 +279,19 @@ namespace cpuemu
 	CPUEMU_API auto step ( cpuemu_read_fn read_fn, cpuemu_write_fn write_fn, cpuemu_step_fn step_fn,
 					void* user,
 					cpuemu_cpu_state* state,
+					std::size_t max_instructions ) -> cpuemu_run_result2;
+
+	CPUEMU_API auto run_memory_flat ( const cpuemu_memory* memory, cpuemu_step_fn step_fn,
+					void* user,
+					const cpuemu_cpu_state* initial,
+					std::uint64_t stop_address,
+					std::size_t max_instructions ) -> cpuemu_run_result2;
+
+	CPUEMU_API auto run_memory_flat_ex ( const cpuemu_memory* memory, cpuemu_step_fn step_fn,
+					cpuemu_exception_fn exception_fn,
+					void* user,
+					const cpuemu_cpu_state* initial,
+					std::uint64_t stop_address,
 					std::size_t max_instructions ) -> cpuemu_run_result2;
 }
 #endif

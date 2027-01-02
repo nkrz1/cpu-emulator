@@ -1520,6 +1520,194 @@ static void test_x32_adc_sbb_movnti(void)
     CHECK(g_mem.stack[slot + 3] == 0x55);
 }
 
+#define FLAT_BASE 0x30000000ULL
+#define FLAT_SIZE 0x4000
+
+static unsigned char g_flat[FLAT_SIZE];
+
+static void test_flat_memory_basic(void)
+{
+    /* mov rax,[rbx]; add rax,rcx; mov [rbx],rax; ret */
+    const unsigned char code[] = {
+        0x48, 0x8B, 0x03,
+        0x48, 0x01, 0xC8,
+        0x48, 0x89, 0x03,
+        0xC3
+    };
+    cpuemu_memory mem;
+    cpuemu_cpu_state init;
+    cpuemu_run_result2 res;
+    uint64_t value;
+
+    memset(g_flat, 0, sizeof(g_flat));
+    memcpy(g_flat, code, sizeof(code));
+    value = 0x100;
+    memcpy(g_flat + 0x1000, &value, 8);
+
+    mem.data = g_flat;
+    mem.base = FLAT_BASE;
+    mem.size = sizeof(g_flat);
+    mem.writable = 1;
+
+    memset(&init, 0, sizeof(init));
+    init.rip = FLAT_BASE;
+    init.rflags = 0x202;
+    init.gpr[3] = FLAT_BASE + 0x1000;
+    init.gpr[1] = 0x22;
+    init.gpr[4] = FLAT_BASE + 0x3000;
+    value = FLAT_BASE + 10;
+    memcpy(g_flat + 0x3000, &value, 8);
+
+    res = cpuemu_run_memory_flat(&mem, NULL, NULL, &init, FLAT_BASE + 10, 100);
+    CHECK(res.ok == 1);
+    CHECK(res.reason == CPUEMU_STOP_ADDRESS);
+    CHECK(res.executed == 4);
+    CHECK(res.cpu.gpr[0] == 0x122);
+    CHECK(res.cpu.rip == FLAT_BASE + 10);
+    memcpy(&value, g_flat + 0x1000, 8);
+    CHECK(value == 0x122);
+}
+
+static void test_flat_memory_faults(void)
+{
+    /* mov rax,[rbx] */
+    const unsigned char code_read[] = { 0x48, 0x8B, 0x03 };
+    /* mov [rbx],rax */
+    const unsigned char code_write[] = { 0x48, 0x89, 0x03 };
+    cpuemu_memory mem;
+    cpuemu_cpu_state init;
+    cpuemu_run_result2 res;
+
+    memset(g_flat, 0, sizeof(g_flat));
+    memcpy(g_flat, code_read, sizeof(code_read));
+    memcpy(g_flat + 8, code_write, sizeof(code_write));
+
+    mem.data = g_flat;
+    mem.base = FLAT_BASE;
+    mem.size = sizeof(g_flat);
+    mem.writable = 1;
+
+    memset(&init, 0, sizeof(init));
+    init.rip = FLAT_BASE;
+    init.rflags = 0x202;
+    init.gpr[3] = FLAT_BASE + FLAT_SIZE; /* first byte outside the region */
+
+    /* out-of-range read: #PF code 4 */
+    res = cpuemu_run_memory_flat(&mem, NULL, NULL, &init, FLAT_BASE + 3, 100);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_MEMORY);
+    CHECK(res.fault_address == FLAT_BASE + FLAT_SIZE);
+    CHECK(res.fault_is_write == 0);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_PAGE_FAULT);
+    CHECK(res.exception_error_code == 4);
+    CHECK(res.executed == 0);
+
+    /* out-of-range write: #PF code 6 */
+    init.rip = FLAT_BASE + 8;
+    res = cpuemu_run_memory_flat(&mem, NULL, NULL, &init, FLAT_BASE + 11, 100);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_MEMORY);
+    CHECK(res.fault_address == FLAT_BASE + FLAT_SIZE);
+    CHECK(res.fault_is_write == 1);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_PAGE_FAULT);
+    CHECK(res.exception_error_code == 6);
+
+    /* read-only region: read works, write fails with #PF code 6 */
+    mem.writable = 0;
+    init.rip = FLAT_BASE;
+    init.gpr[3] = FLAT_BASE + 0x2000;
+    res = cpuemu_run_memory_flat(&mem, NULL, NULL, &init, FLAT_BASE + 3, 100);
+    CHECK(res.ok == 1);
+    CHECK(res.executed == 1);
+    init.rip = FLAT_BASE + 8;
+    res = cpuemu_run_memory_flat(&mem, NULL, NULL, &init, FLAT_BASE + 11, 100);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_MEMORY);
+    CHECK(res.fault_is_write == 1);
+    CHECK(res.exception_vector == 14);
+    CHECK(res.exception_error_code == 6);
+
+    /* fetch outside the region: #PF code 4 */
+    mem.writable = 1;
+    init.rip = FLAT_BASE + FLAT_SIZE;
+    res = cpuemu_run_memory_flat(&mem, NULL, NULL, &init, FLAT_BASE + FLAT_SIZE + 1, 100);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_MEMORY);
+    CHECK(res.fault_address == FLAT_BASE + FLAT_SIZE);
+    CHECK(res.fault_is_write == 0);
+    CHECK(res.exception_vector == 14);
+    CHECK(res.exception_error_code == 4);
+
+    /* null memory descriptor and empty region */
+    res = cpuemu_run_memory_flat(NULL, NULL, NULL, &init, FLAT_BASE, 100);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_FAULT);
+
+    mem.data = NULL;
+    mem.size = 0;
+    init.rip = FLAT_BASE;
+    res = cpuemu_run_memory_flat(&mem, NULL, NULL, &init, FLAT_BASE + 1, 100);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_MEMORY);
+    CHECK(res.exception_vector == 14);
+    CHECK(res.exception_error_code == 4);
+}
+
+static void test_flat_memory_hooks_and_xmm(void)
+{
+    /* mov ecx,0; div ecx; ret */
+    const unsigned char code[] = { 0xB9, 0x00, 0x00, 0x00, 0x00, 0xF7, 0xF1, 0xC3 };
+    /* movaps xmm1,xmm0; ret */
+    const unsigned char code_xmm[] = { 0x0F, 0x28, 0xC8, 0xC3 };
+    cpuemu_memory mem;
+    cpuemu_cpu_state init;
+    cpuemu_run_result2 res;
+    exception_hook_ctx hook;
+    step_ctx steps;
+
+    memset(g_flat, 0, sizeof(g_flat));
+    memcpy(g_flat, code, sizeof(code));
+    mem.data = g_flat;
+    mem.base = FLAT_BASE;
+    mem.size = sizeof(g_flat);
+    mem.writable = 1;
+
+    memset(&init, 0, sizeof(init));
+    memset(&hook, 0, sizeof(hook));
+    memset(&steps, 0, sizeof(steps));
+    init.rip = FLAT_BASE;
+    init.rflags = 0x202;
+    init.gpr[4] = FLAT_BASE + 0x3000;
+
+    res = cpuemu_run_memory_flat_ex(&mem, NULL, exception_fn, &hook, &init, FLAT_BASE + 7, 100);
+    CHECK(res.ok == 0);
+    CHECK(res.reason == CPUEMU_STOP_EXCEPTION);
+    CHECK(res.exception_vector == CPUEMU_EXCEPTION_DIVIDE_ERROR);
+    CHECK(res.executed == 1);
+    CHECK(hook.calls == 1);
+    CHECK(hook.vector == 0);
+    CHECK(hook.error_code == 0);
+    CHECK(hook.saved_rip == FLAT_BASE + 5);
+    CHECK(hook.has_error_code == 0);
+    (void)steps;
+
+    /* step hook on flat memory */
+    memcpy(g_flat, code_xmm, sizeof(code_xmm));
+    memset(&init, 0, sizeof(init));
+    memset(&steps, 0, sizeof(steps));
+    init.rip = FLAT_BASE;
+    init.rflags = 0x202;
+    init.xmm[0][0] = 0x11;
+    init.xmm[0][15] = 0xEE;
+    res = cpuemu_run_memory_flat(&mem, step_fn, &steps, &init, FLAT_BASE + 3, 100);
+    CHECK(res.ok == 1);
+    CHECK(res.executed == 1);
+    CHECK(steps.count == 1);
+    CHECK(steps.rips[0] == FLAT_BASE);
+    CHECK(res.cpu.xmm[1][0] == 0x11);
+    CHECK(res.cpu.xmm[1][15] == 0xEE);
+}
+
 int main(void)
 {
     test_stop_address();
@@ -1570,6 +1758,9 @@ int main(void)
     test_step_and_save_restore();
     test_movnti();
     test_x32_adc_sbb_movnti();
+    test_flat_memory_basic();
+    test_flat_memory_faults();
+    test_flat_memory_hooks_and_xmm();
 
     printf("%d/%d checks passed\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;

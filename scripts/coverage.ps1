@@ -60,7 +60,7 @@ New-Item -ItemType Directory -Force -Path $srcDir, $buildDir, $profDir | Out-Nul
 # Snapshot the sources and tests so concurrent edits do not change the measured tree.
 Copy-Item -Recurse -Force (Join-Path $rootPath "cpuemu") (Join-Path $srcDir "cpuemu")
 New-Item -ItemType Directory -Force -Path (Join-Path $srcDir "tests") | Out-Null
-foreach ($file in @("api_tests.c", "exception_tests.c", "fuzz_decode.cpp", "runtime_compare.cpp", "benchmark.cpp")) {
+foreach ($file in @("api_tests.c", "exception_tests.c", "feature_tests.c", "simd_tests.c", "fuzz_decode.cpp", "runtime_compare.cpp", "benchmark.cpp")) {
     $source = Join-Path $rootPath "tests\$file"
     if (Test-Path $source) { Copy-Item -Force $source (Join-Path $srcDir "tests\$file") }
 }
@@ -79,6 +79,8 @@ $lines.Add("if errorlevel 1 exit /b 1")
 $tests = @(
     @{ Name = "api_tests"; Src = "tests\api_tests.c"; Ext = "c" },
     @{ Name = "exception_tests"; Src = "tests\exception_tests.c"; Ext = "c" },
+    @{ Name = "feature_tests"; Src = "tests\feature_tests.c"; Ext = "c" },
+    @{ Name = "simd_tests"; Src = "tests\simd_tests.c"; Ext = "c" },
     @{ Name = "fuzz_decode"; Src = "tests\fuzz_decode.cpp"; Ext = "cpp" },
     @{ Name = "runtime_compare"; Src = "tests\runtime_compare.cpp"; Ext = "cpp" },
     @{ Name = "benchmark"; Src = "tests\benchmark.cpp"; Ext = "cpp" }
@@ -108,6 +110,8 @@ New-Item -ItemType Directory -Force -Path $runDir | Out-Null
 $runs = @(
     @{ Exe = "api_tests.exe"; Args = @() },
     @{ Exe = "exception_tests.exe"; Args = @() },
+    @{ Exe = "feature_tests.exe"; Args = @() },
+    @{ Exe = "simd_tests.exe"; Args = @() },
     @{ Exe = "fuzz_decode.exe"; Args = @("$FuzzIterations") },
     @{ Exe = "runtime_compare.exe"; Args = @() },
     @{ Exe = "benchmark.exe"; Args = @("2000") }
@@ -149,7 +153,7 @@ $reportText = & $llvmCov report $reportExe "-instr-profile=$mergedProfile" "-sou
 Set-Content -Path (Join-Path $outPath "report.txt") -Value $reportText
 Write-Host $reportText
 
-& $llvmCov show $reportExe "-instr-profile=$mergedProfile" "-sources=$reportFilter" -format=html -output-dir=$htmlDir
+& $llvmCov show $reportExe "-instr-profile=$mergedProfile" "-sources=$reportFilter" -format=html "-output-dir=$htmlDir"
 if ($LASTEXITCODE -ne 0) {
     Write-Host "llvm-cov show failed"
     exit $LASTEXITCODE

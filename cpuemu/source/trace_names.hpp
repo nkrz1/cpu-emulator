@@ -611,6 +611,8 @@ namespace trace_names
 			case instruction_type::cmc: return "cmc";
 			case instruction_type::cli: return "cli";
 			case instruction_type::sti: return "sti";
+			case instruction_type::in_instr: return "in";
+			case instruction_type::out_instr: return "out";
 			case instruction_type::ud2: return "ud2";
 			case instruction_type::hlt: return "hlt";
 			case instruction_type::vpshufb: return "vpshufb";

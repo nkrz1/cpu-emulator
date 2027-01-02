@@ -1,9 +1,10 @@
 ; Native call helper for the x64 differential fuzzer.
-; void native_capture_call(void* fn, capture* out)  (Windows x64 ABI: rcx=fn, rdx=out)
+; void native_capture_call(void* fn, capture* out, uint64_t init_rflags)
+;   (Windows x64 ABI: rcx=fn, rdx=out, r8=init_rflags)
 ;
-; Loads known initial values in rax..r15 (except rsp), sets flags to 0x202,
-; calls fn, then stores rax, rcx, rdx, rbx, rbp, rsi, rdi, r8..r15 and rflags
-; into out. capture layout:
+; Loads known initial values in rax..r15 (except rsp), sets flags to
+; init_rflags, calls fn, then stores rax, rcx, rdx, rbx, rbp, rsi, rdi, r8..r15
+; and rflags into out. capture layout:
 ;   uint64_t gpr[16];  ; index 0=rax 1=rcx 2=rdx 3=rbx 4=rsp 5=rbp 6=rsi 7=rdi 8..15=r8..r15
 ;   uint64_t rflags;   ; offset 0x80
 ; gpr[4] (rsp) is not written.
@@ -24,6 +25,11 @@ native_capture_call PROC
 
     mov [rsp+0A8h], rcx
     mov [rsp+0A0h], rdx
+    mov [rsp+0B0h], r8
+
+    mov rax, [rsp+0B0h]
+    push rax
+    popfq
 
     mov rax, 1111111111111111h
     mov rcx, 2222222222222222h
@@ -40,9 +46,6 @@ native_capture_call PROC
     mov r13, 0DDDDEEEEFFFF0000h
     mov r14, 0A0B0C0D0E0F0102h
     mov r15, 0F1E2D3C4B5A6978h
-
-    push 202h
-    popfq
 
     call qword ptr [rsp+0A8h]
 

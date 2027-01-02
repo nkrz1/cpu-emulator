@@ -360,7 +360,14 @@ namespace instructions
 
 			if ( dst.type == operand_type::reg )
 			{
-				cpu.write_gpr ( dst.reg, value );
+				if ( ss == 2 )
+				{
+					cpu.write_gpr_sized ( dst.reg, value, operand_size::word );
+				}
+				else
+				{
+					cpu.write_gpr ( dst.reg, value );
+				}
 			}
 			else
 			{

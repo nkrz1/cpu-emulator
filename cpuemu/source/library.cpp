@@ -13,6 +13,55 @@ namespace
 	constexpr std::uint64_t return_sentinel32 = 0xDEADBEEFULL;
 	constexpr std::uint64_t default_stack_base32 = 0x20000000ULL;
 
+	struct code_buffers
+	{
+		std::vector< std::uint8_t >* image;
+		std::vector< std::uint8_t >* stack;
+		std::uint64_t stack_base;
+	};
+
+	auto code_read ( void* user, std::uint64_t address, void* buffer, std::size_t length ) -> bool
+	{
+		const auto& buffers = *static_cast< code_buffers* > ( user );
+
+		if ( buffer == nullptr || length == 0 )
+		{
+			return false;
+		}
+
+		if ( address >= code_base && address + length <= code_base + buffers.image->size ( ) )
+		{
+			std::memcpy ( buffer, &( *buffers.image )[ static_cast< std::size_t > ( address - code_base ) ], length );
+			return true;
+		}
+
+		if ( address >= buffers.stack_base && address + length <= buffers.stack_base + buffers.stack->size ( ) )
+		{
+			std::memcpy ( buffer, &( *buffers.stack )[ static_cast< std::size_t > ( address - buffers.stack_base ) ], length );
+			return true;
+		}
+
+		return false;
+	}
+
+	auto code_write ( void* user, std::uint64_t address, const void* buffer, std::size_t length ) -> bool
+	{
+		const auto& buffers = *static_cast< code_buffers* > ( user );
+
+		if ( buffer == nullptr || length == 0 )
+		{
+			return false;
+		}
+
+		if ( address >= buffers.stack_base && address + length <= buffers.stack_base + buffers.stack->size ( ) )
+		{
+			std::memcpy ( &( *buffers.stack )[ static_cast< std::size_t > ( address - buffers.stack_base ) ], buffer, length );
+			return true;
+		}
+
+		return false;
+	}
+
 	auto run_code_impl ( const std::uint8_t* code, std::size_t size,
 						std::uint64_t entry_offset,
 						std::size_t max_instructions,
@@ -38,45 +87,8 @@ namespace
 		image.resize ( size + 15, 0 );
 		std::vector< std::uint8_t > stack ( stack_size, 0 );
 
-		auto read_callback = [ & ] ( std::uint64_t address, void* buffer, std::size_t length ) -> bool
-		{
-			if ( buffer == nullptr || length == 0 )
-			{
-				return false;
-			}
-
-			if ( address >= code_base && address + length <= code_base + image.size ( ) )
-			{
-				std::memcpy ( buffer, &image[ static_cast< std::size_t > ( address - code_base ) ], length );
-				return true;
-			}
-
-			if ( address >= stack_base && address + length <= stack_base + stack.size ( ) )
-			{
-				std::memcpy ( buffer, &stack[ static_cast< std::size_t > ( address - stack_base ) ], length );
-				return true;
-			}
-
-			return false;
-		};
-
-		auto write_callback = [ & ] ( std::uint64_t address, const void* buffer, std::size_t length ) -> bool
-		{
-			if ( buffer == nullptr || length == 0 )
-			{
-				return false;
-			}
-
-			if ( address >= stack_base && address + length <= stack_base + stack.size ( ) )
-			{
-				std::memcpy ( &stack[ static_cast< std::size_t > ( address - stack_base ) ], buffer, length );
-				return true;
-			}
-
-			return false;
-		};
-
-		emulator cpu ( read_callback, write_callback );
+		code_buffers buffers{ &image, &stack, stack_base };
+		emulator cpu ( code_read, code_write, &buffers );
 		cpu.set_debug ( trace );
 		cpu.set_mode ( is_32 );
 		cpu.set_module_base ( code_base );
@@ -143,7 +155,7 @@ namespace cpuemu
 {
 	auto version ( ) -> const char*
 	{
-		return "1.3.0";
+		return "1.4.0";
 	}
 
 	auto run_code ( const std::uint8_t* code, std::size_t size,
@@ -211,7 +223,8 @@ namespace cpuemu
 		auto run_memory_impl ( cpuemu_read_fn read_fn, cpuemu_write_fn write_fn, cpuemu_step_fn step_fn,
 			cpuemu_exception_fn exception_fn, void* user,
 			const cpuemu_cpu_state* initial, cpuemu_cpu_state* io_state,
-			std::uint64_t stop_address, bool has_stop_address, std::size_t max_instructions ) -> cpuemu_run_result2
+			std::uint64_t stop_address, bool has_stop_address, std::size_t max_instructions,
+			const cpuemu_memory* flat ) -> cpuemu_run_result2
 		{
 			cpuemu_run_result2 out{ };
 			out.exception_vector = CPUEMU_EXCEPTION_NONE;
@@ -228,27 +241,12 @@ namespace cpuemu
 
 				const cpuemu_cpu_state init = *source;
 
-				auto read_callback = [ & ] ( std::uint64_t address, void* buffer, std::size_t length ) -> bool
+				emulator cpu ( read_fn, write_fn, user );
+
+				if ( flat != nullptr )
 				{
-					if ( read_fn == nullptr )
-					{
-						return false;
-					}
-
-					return read_fn ( user, address, buffer, length );
-				};
-
-				auto write_callback = [ & ] ( std::uint64_t address, const void* buffer, std::size_t length ) -> bool
-				{
-					if ( write_fn == nullptr )
-					{
-						return false;
-					}
-
-					return write_fn ( user, address, buffer, length );
-				};
-
-				emulator cpu ( read_callback, write_callback );
+					cpu.set_flat_memory ( flat->data, ( flat->writable != 0 ) ? flat->data : nullptr, flat->base, flat->size );
+				}
 				cpu.set_debug ( false );
 				cpu.set_module_base ( init.rip );
 
@@ -362,6 +360,11 @@ namespace cpuemu
 
 					if ( !cpu.step ( state.rip ) )
 					{
+						if ( cpu.get_last_step_executed ( ) )
+						{
+							executed++;
+						}
+
 						if ( cpu.get_memory ( ).has_last_fault ( ) )
 						{
 							out.reason = CPUEMU_STOP_MEMORY;
@@ -422,7 +425,7 @@ namespace cpuemu
 					std::size_t max_instructions ) -> cpuemu_run_result2
 	{
 		return run_memory_impl ( read_fn, write_fn, step_fn, nullptr, user, initial, nullptr,
-			stop_address, true, max_instructions );
+			stop_address, true, max_instructions, nullptr );
 	}
 
 	auto run_memory_ex ( cpuemu_read_fn read_fn, cpuemu_write_fn write_fn, cpuemu_step_fn step_fn,
@@ -433,7 +436,44 @@ namespace cpuemu
 					std::size_t max_instructions ) -> cpuemu_run_result2
 	{
 		return run_memory_impl ( read_fn, write_fn, step_fn, exception_fn, user, initial, nullptr,
-			stop_address, true, max_instructions );
+			stop_address, true, max_instructions, nullptr );
+	}
+
+	auto run_memory_flat ( const cpuemu_memory* memory, cpuemu_step_fn step_fn,
+					void* user,
+					const cpuemu_cpu_state* initial,
+					std::uint64_t stop_address,
+					std::size_t max_instructions ) -> cpuemu_run_result2
+	{
+		if ( memory == nullptr )
+		{
+			cpuemu_run_result2 out{ };
+			out.reason = CPUEMU_STOP_FAULT;
+			out.exception_vector = CPUEMU_EXCEPTION_NONE;
+			return out;
+		}
+
+		return run_memory_impl ( nullptr, nullptr, step_fn, nullptr, user, initial, nullptr,
+			stop_address, true, max_instructions, memory );
+	}
+
+	auto run_memory_flat_ex ( const cpuemu_memory* memory, cpuemu_step_fn step_fn,
+					cpuemu_exception_fn exception_fn,
+					void* user,
+					const cpuemu_cpu_state* initial,
+					std::uint64_t stop_address,
+					std::size_t max_instructions ) -> cpuemu_run_result2
+	{
+		if ( memory == nullptr )
+		{
+			cpuemu_run_result2 out{ };
+			out.reason = CPUEMU_STOP_FAULT;
+			out.exception_vector = CPUEMU_EXCEPTION_NONE;
+			return out;
+		}
+
+		return run_memory_impl ( nullptr, nullptr, step_fn, exception_fn, user, initial, nullptr,
+			stop_address, true, max_instructions, memory );
 	}
 
 	auto step ( cpuemu_read_fn read_fn, cpuemu_write_fn write_fn, cpuemu_step_fn step_fn,
@@ -450,7 +490,7 @@ namespace cpuemu
 		}
 
 		return run_memory_impl ( read_fn, write_fn, step_fn, nullptr, user, nullptr, state,
-			0, false, max_instructions );
+			0, false, max_instructions, nullptr );
 	}
 }
 
@@ -566,6 +606,47 @@ extern "C"
 		try
 		{
 			return cpuemu::step ( read_fn, write_fn, step_fn, user, state, max_instructions );
+		}
+		catch ( ... )
+		{
+			cpuemu_run_result2 out{ };
+			out.ok = 0;
+			out.reason = CPUEMU_STOP_FAULT;
+			out.exception_vector = CPUEMU_EXCEPTION_NONE;
+			return out;
+		}
+	}
+
+	auto cpuemu_run_memory_flat ( const cpuemu_memory* memory, cpuemu_step_fn step_fn,
+							 void* user,
+							 const cpuemu_cpu_state* initial,
+							 uint64_t stop_address,
+							 size_t max_instructions ) -> cpuemu_run_result2
+	{
+		try
+		{
+			return cpuemu::run_memory_flat ( memory, step_fn, user, initial, stop_address, max_instructions );
+		}
+		catch ( ... )
+		{
+			cpuemu_run_result2 out{ };
+			out.ok = 0;
+			out.reason = CPUEMU_STOP_FAULT;
+			out.exception_vector = CPUEMU_EXCEPTION_NONE;
+			return out;
+		}
+	}
+
+	auto cpuemu_run_memory_flat_ex ( const cpuemu_memory* memory, cpuemu_step_fn step_fn,
+								cpuemu_exception_fn exception_fn,
+								void* user,
+								const cpuemu_cpu_state* initial,
+								uint64_t stop_address,
+								size_t max_instructions ) -> cpuemu_run_result2
+	{
+		try
+		{
+			return cpuemu::run_memory_flat_ex ( memory, step_fn, exception_fn, user, initial, stop_address, max_instructions );
 		}
 		catch ( ... )
 		{

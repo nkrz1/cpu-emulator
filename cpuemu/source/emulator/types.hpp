@@ -258,6 +258,8 @@ enum class instruction_type : std::uint16_t
 	sti,
 	ud2,
 	hlt,
+	in_instr,
+	out_instr,
 
 	vpshufb,
 	vphaddw, vphaddd, vphaddsw, vpmaddubsw, vphsubw, vphsubd, vphsubsw,

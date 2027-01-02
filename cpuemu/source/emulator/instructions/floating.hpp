@@ -1777,6 +1777,192 @@ namespace instructions
 			return true;
 		}
 
+		inline auto sqrtps ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool
+		{
+			if ( instr.operand_count < 2 )
+			{
+				return false;
+			}
+
+			const auto& dst = instr.operands[ 0 ];
+			const auto& src = instr.operands[ 1 ];
+
+			if ( dst.type != operand_type::xmm )
+			{
+				return false;
+			}
+
+			std::uint8_t src_data[ 16 ] = { };
+			if ( src.type == operand_type::xmm )
+			{
+				std::memcpy ( src_data, cpu.read_xmm ( src.reg ), 16 );
+			}
+			else if ( src.type == operand_type::mem )
+			{
+				const auto address = cpu.calculate_memory_address ( src.mem, instr );
+				if ( !mem.read ( address, src_data, 16 ) )
+				{
+					return false;
+				}
+			}
+			else
+			{
+				return false;
+			}
+
+			float src_floats[ 4 ], result[ 4 ];
+			std::memcpy ( src_floats, src_data, 16 );
+			for ( int i = 0; i < 4; i++ )
+			{
+				result[ i ] = std::sqrt ( src_floats[ i ] );
+			}
+
+			std::uint8_t result_data[ 16 ];
+			std::memcpy ( result_data, result, 16 );
+			cpu.write_xmm ( dst.reg, result_data );
+
+			return true;
+		}
+
+		inline auto sqrtpd ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool
+		{
+			if ( instr.operand_count < 2 )
+			{
+				return false;
+			}
+
+			const auto& dst = instr.operands[ 0 ];
+			const auto& src = instr.operands[ 1 ];
+
+			if ( dst.type != operand_type::xmm )
+			{
+				return false;
+			}
+
+			std::uint8_t src_data[ 16 ] = { };
+			if ( src.type == operand_type::xmm )
+			{
+				std::memcpy ( src_data, cpu.read_xmm ( src.reg ), 16 );
+			}
+			else if ( src.type == operand_type::mem )
+			{
+				const auto address = cpu.calculate_memory_address ( src.mem, instr );
+				if ( !mem.read ( address, src_data, 16 ) )
+				{
+					return false;
+				}
+			}
+			else
+			{
+				return false;
+			}
+
+			double src_doubles[ 2 ], result[ 2 ];
+			std::memcpy ( src_doubles, src_data, 16 );
+			for ( int i = 0; i < 2; i++ )
+			{
+				result[ i ] = std::sqrt ( src_doubles[ i ] );
+			}
+
+			std::uint8_t result_data[ 16 ];
+			std::memcpy ( result_data, result, 16 );
+			cpu.write_xmm ( dst.reg, result_data );
+
+			return true;
+		}
+
+		inline auto rsqrtps ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool
+		{
+			if ( instr.operand_count < 2 )
+			{
+				return false;
+			}
+
+			const auto& dst = instr.operands[ 0 ];
+			const auto& src = instr.operands[ 1 ];
+
+			if ( dst.type != operand_type::xmm )
+			{
+				return false;
+			}
+
+			std::uint8_t src_data[ 16 ] = { };
+			if ( src.type == operand_type::xmm )
+			{
+				std::memcpy ( src_data, cpu.read_xmm ( src.reg ), 16 );
+			}
+			else if ( src.type == operand_type::mem )
+			{
+				const auto address = cpu.calculate_memory_address ( src.mem, instr );
+				if ( !mem.read ( address, src_data, 16 ) )
+				{
+					return false;
+				}
+			}
+			else
+			{
+				return false;
+			}
+
+			float src_floats[ 4 ], result[ 4 ];
+			std::memcpy ( src_floats, src_data, 16 );
+			for ( int i = 0; i < 4; i++ )
+			{
+				result[ i ] = 1.00f / std::sqrt ( src_floats[ i ] );
+			}
+
+			std::uint8_t result_data[ 16 ];
+			std::memcpy ( result_data, result, 16 );
+			cpu.write_xmm ( dst.reg, result_data );
+
+			return true;
+		}
+
+		inline auto rsqrtss ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool
+		{
+			if ( instr.operand_count < 2 )
+			{
+				return false;
+			}
+
+			const auto& dst = instr.operands[ 0 ];
+			const auto& src = instr.operands[ 1 ];
+
+			if ( dst.type != operand_type::xmm )
+			{
+				return false;
+			}
+
+			float src_value = 0.00f;
+			if ( src.type == operand_type::xmm )
+			{
+				const auto src_xmm = cpu.read_xmm ( src.reg );
+				std::memcpy ( &src_value, src_xmm, sizeof ( float ) );
+			}
+			else if ( src.type == operand_type::mem )
+			{
+				const auto address = cpu.calculate_memory_address ( src.mem, instr );
+				if ( !mem.read ( address, &src_value, sizeof ( float ) ) )
+				{
+					return false;
+				}
+			}
+			else
+			{
+				return false;
+			}
+
+			float result = 1.00f / std::sqrt ( src_value );
+
+			std::uint8_t xmm_value[ 16 ];
+			const auto dst_xmm = cpu.read_xmm ( dst.reg );
+			std::memcpy ( xmm_value, dst_xmm, 16 );
+			std::memcpy ( xmm_value, &result, sizeof ( float ) );
+			cpu.write_xmm ( dst.reg, xmm_value );
+
+			return true;
+		}
+
 		inline auto rcpps ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool
 		{
 			if ( instr.operand_count < 2 )
@@ -2167,6 +2353,10 @@ namespace instructions
 			if ( dst.type == operand_type::xmm )
 			{
 				std::uint8_t xmm_data[ 16 ] = { 0 };
+				if ( src.type == operand_type::xmm )
+				{
+					std::memcpy ( xmm_data, cpu.read_xmm ( dst.xmm ), 16 );
+				}
 				std::memcpy ( xmm_data, &value, sizeof ( float ) );
 				cpu.write_xmm ( dst.xmm, xmm_data );
 			}
@@ -2219,6 +2409,10 @@ namespace instructions
 			if ( dst.type == operand_type::xmm )
 			{
 				std::uint8_t xmm_data[ 16 ] = { 0 };
+				if ( src.type == operand_type::xmm )
+				{
+					std::memcpy ( xmm_data, cpu.read_xmm ( dst.xmm ), 16 );
+				}
 				std::memcpy ( xmm_data, &value, sizeof ( double ) );
 				cpu.write_xmm ( dst.xmm, xmm_data );
 			}
@@ -3350,6 +3544,104 @@ namespace instructions
 			result[ 1 ] = src_floats[ 2 ];
 			result[ 2 ] = dst_floats[ 3 ];
 			result[ 3 ] = src_floats[ 3 ];
+
+			std::uint8_t result_data[ 16 ];
+			std::memcpy ( result_data, result, 16 );
+			cpu.write_xmm ( dst.xmm, result_data );
+
+			return true;
+		}
+
+		inline auto unpcklpd ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool
+		{
+			if ( instr.operand_count < 2 )
+			{
+				return false;
+			}
+
+			const auto& dst = instr.operands[ 0 ];
+			const auto& src = instr.operands[ 1 ];
+
+			if ( dst.type != operand_type::xmm )
+			{
+				return false;
+			}
+
+			std::uint8_t src_data[ 16 ];
+			if ( src.type == operand_type::xmm )
+			{
+				std::memcpy ( src_data, cpu.read_xmm ( src.xmm ), 16 );
+			}
+			else if ( src.type == operand_type::mem )
+			{
+				const auto address = cpu.calculate_memory_address ( src.mem, instr );
+				if ( !mem.read ( address, src_data, 16 ) )
+				{
+					return false;
+				}
+			}
+			else
+			{
+				return false;
+			}
+
+			const auto* dst_data = cpu.read_xmm ( dst.xmm );
+
+			double dst_doubles[ 2 ], src_doubles[ 2 ], result[ 2 ];
+			std::memcpy ( dst_doubles, dst_data, 16 );
+			std::memcpy ( src_doubles, src_data, 16 );
+
+			result[ 0 ] = dst_doubles[ 0 ];
+			result[ 1 ] = src_doubles[ 0 ];
+
+			std::uint8_t result_data[ 16 ];
+			std::memcpy ( result_data, result, 16 );
+			cpu.write_xmm ( dst.xmm, result_data );
+
+			return true;
+		}
+
+		inline auto unpckhpd ( cpu_state& cpu, const memory_handler& mem, const instruction& instr ) -> bool
+		{
+			if ( instr.operand_count < 2 )
+			{
+				return false;
+			}
+
+			const auto& dst = instr.operands[ 0 ];
+			const auto& src = instr.operands[ 1 ];
+
+			if ( dst.type != operand_type::xmm )
+			{
+				return false;
+			}
+
+			std::uint8_t src_data[ 16 ];
+			if ( src.type == operand_type::xmm )
+			{
+				std::memcpy ( src_data, cpu.read_xmm ( src.xmm ), 16 );
+			}
+			else if ( src.type == operand_type::mem )
+			{
+				const auto address = cpu.calculate_memory_address ( src.mem, instr );
+				if ( !mem.read ( address, src_data, 16 ) )
+				{
+					return false;
+				}
+			}
+			else
+			{
+				return false;
+			}
+
+			const auto* dst_data = cpu.read_xmm ( dst.xmm );
+
+			double dst_doubles[ 2 ], src_doubles[ 2 ], result[ 2 ];
+			std::memcpy ( dst_doubles, dst_data, 16 );
+			std::memcpy ( src_doubles, src_data, 16 );
+
+			result[ 0 ] = dst_doubles[ 1 ];
+			result[ 1 ] = src_doubles[ 1 ];
 
 			std::uint8_t result_data[ 16 ];
 			std::memcpy ( result_data, result, 16 );
