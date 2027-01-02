@@ -33,7 +33,34 @@ static const test_case cases[] = {
 	{ "vfmadd132sd", "48 B8 00 00 00 00 00 00 F0 3F 48 89 44 24 E0 48 B8 00 00 00 00 00 00 00 40 48 89 44 24 E8 48 B8 00 00 00 00 00 00 08 40 48 89 44 24 F0 48 B8 00 00 00 00 00 00 10 40 48 89 44 24 F8 48 B8 00 00 00 00 00 00 E0 3F 48 89 44 24 C0 48 B8 00 00 00 00 00 00 F8 3F 48 89 44 24 C8 48 B8 00 00 00 00 00 00 04 40 48 89 44 24 D0 48 B8 00 00 00 00 00 00 0C 40 48 89 44 24 D8 48 B8 00 00 00 00 00 00 24 40 48 89 44 24 A0 48 B8 00 00 00 00 00 00 34 40 48 89 44 24 A8 48 B8 00 00 00 00 00 00 3E 40 48 89 44 24 B0 48 B8 00 00 00 00 00 00 44 40 48 89 44 24 B8 F3 0F 6F 44 24 E0 F3 0F 6F 4C 24 C0 F3 0F 6F 54 24 A0 C4 E2 F1 99 C2 F3 0F 7F 44 24 80 48 8B 44 24 80 C3" },
 	{ "gather_scale4_dd128", "48 B8 11 11 11 11 22 22 22 22 48 89 44 24 80 48 B8 33 33 33 33 44 44 44 44 48 89 44 24 88 48 B8 0B 00 00 00 16 00 00 00 48 89 44 24 A0 48 B8 21 00 00 00 2C 00 00 00 48 89 44 24 A8 48 B8 37 00 00 00 42 00 00 00 48 89 44 24 B0 48 B8 4D 00 00 00 58 00 00 00 48 89 44 24 B8 48 B8 00 00 00 00 02 00 00 00 48 89 44 24 C0 48 B8 01 00 00 00 03 00 00 00 48 89 44 24 C8 48 B8 00 00 00 80 00 00 00 00 48 89 44 24 E0 48 B8 00 00 00 80 00 00 00 00 48 89 44 24 E8 C4 E1 7A 6F 44 24 80 C4 E1 7A 6F 54 24 E0 C4 E1 7A 6F 5C 24 C0 C4 E2 69 90 44 9C A0 C4 E1 7A 7F 44 24 80 48 8B 44 24 88 C3" },
 	{ "gather_high_regs_dd256", "48 B8 11 11 11 11 22 22 22 22 48 89 44 24 80 48 B8 33 33 33 33 44 44 44 44 48 89 44 24 88 48 B8 55 55 55 55 66 66 66 66 48 89 44 24 90 48 B8 77 77 77 77 88 88 88 88 48 89 44 24 98 48 B8 0B 00 00 00 16 00 00 00 48 89 44 24 A0 48 B8 21 00 00 00 2C 00 00 00 48 89 44 24 A8 48 B8 37 00 00 00 42 00 00 00 48 89 44 24 B0 48 B8 4D 00 00 00 58 00 00 00 48 89 44 24 B8 48 B8 00 00 00 00 02 00 00 00 48 89 44 24 C0 48 B8 01 00 00 00 03 00 00 00 48 89 44 24 C8 48 B8 04 00 00 00 06 00 00 00 48 89 44 24 D0 48 B8 05 00 00 00 07 00 00 00 48 89 44 24 D8 48 B8 00 00 00 80 00 00 00 00 48 89 44 24 E0 48 B8 00 00 00 80 00 00 00 00 48 89 44 24 E8 48 B8 00 00 00 00 00 00 00 80 48 89 44 24 F0 48 B8 00 00 00 00 00 00 00 80 48 89 44 24 F8 C4 61 7E 6F 44 24 80 C4 61 7E 6F 4C 24 E0 C4 61 7E 6F 54 24 C0 C4 22 35 90 44 94 A0 C4 61 7E 7F 44 24 80 48 8B 44 24 90 C3" },
+	{ "adc_reg64", "F9 48 C7 C0 05 00 00 00 48 C7 C1 03 00 00 00 48 11 C8 C3" },
+	{ "sbb_imm64", "F9 48 C7 C0 0A 00 00 00 48 1D 03 00 00 00 C3" },
+	{ "movnti64", "48 83 EC 10 48 B8 88 77 66 55 44 33 22 11 48 0F C3 04 24 48 8B 04 24 48 83 C4 10 C3" },
 	{ "gather_negative_idx_dd128", "48 B8 11 11 11 11 22 22 22 22 48 89 44 24 80 48 B8 33 33 33 33 44 44 44 44 48 89 44 24 88 48 B8 0B 00 00 00 16 00 00 00 48 89 44 24 A0 48 B8 21 00 00 00 2C 00 00 00 48 89 44 24 A8 48 B8 37 00 00 00 42 00 00 00 48 89 44 24 B0 48 B8 4D 00 00 00 58 00 00 00 48 89 44 24 B8 48 B8 FC FF FF FF FE FF FF FF 48 89 44 24 C0 48 B8 FF FF FF FF FD FF FF FF 48 89 44 24 C8 48 B8 00 00 00 80 00 00 00 00 48 89 44 24 E0 48 B8 00 00 00 80 00 00 00 00 48 89 44 24 E8 C4 E1 7A 6F 44 24 80 C4 E1 7A 6F 54 24 E0 C4 E1 7A 6F 5C 24 C0 C4 E2 69 90 44 9C B0 C4 E1 7A 7F 44 24 80 48 8B 44 24 88 C3" },
+};
+
+/*
+ * These cases return the flags register in rax (pushfq; pop rax; ret).
+ * The goal is to compare CF, PF, AF, ZF, SF, DF and OF with the real CPU.
+ */
+static constexpr std::uint64_t flags_mask = 0xCD5;
+
+struct flag_case
+{
+	const char* name;
+	const char* hex;
+	std::uint64_t mask;
+};
+
+static const flag_case flag_cases[] = {
+	{ "flags_add_overflow", "B8 FF FF FF 7F 83 C0 01 9C 58 C3", 0xCD5 },
+	{ "flags_sub_borrow", "31 C0 83 E8 01 9C 58 C3", 0xCD5 },
+	{ "flags_sar_neg", "B8 F0 FF FF FF C1 F8 02 9C 58 C3", 0xCC5 },
+	{ "flags_cmp_signed", "B8 FF FF FF FF 83 F8 01 9C 58 C3", 0xCD5 },
+	{ "flags_test_parity", "B8 03 00 00 00 85 C0 9C 58 C3", 0xCC5 },
+	{ "flags_inc_keeps_cf", "F9 B8 05 00 00 00 40 9C 58 C3", 0xCD5 },
+	{ "flags_stc_adc", "F9 B8 FF FF FF FF 83 D0 00 9C 58 C3", 0xCD5 },
+	{ "flags_clc", "F9 F8 9C 58 C3", 0x1 },
 };
 
 static auto hex_to_bytes(const char* hex) -> std::vector<std::uint8_t>
@@ -87,6 +114,22 @@ int main()
 			static_cast<unsigned long long>(native),
 			emu.ok ? 1 : 0,
 			static_cast<unsigned long long>(emu.rax));
+		total++;
+		if (!pass) failed++;
+	}
+	for (const auto& test : flag_cases)
+	{
+		const auto bytes = hex_to_bytes(test.hex);
+		const std::uint64_t native = run_native(bytes.data(), bytes.size()) & test.mask;
+		const auto emu = cpuemu::run_code(bytes.data(), bytes.size());
+		const std::uint64_t emu_flags = emu.rax & test.mask;
+		const bool pass = emu.ok && emu_flags == native;
+		std::printf("[%s] %-28s native=0x%llx emu=ok%d flags=0x%llx\n",
+			pass ? "PASS" : "FAIL",
+			test.name,
+			static_cast<unsigned long long>(native),
+			emu.ok ? 1 : 0,
+			static_cast<unsigned long long>(emu_flags));
 		total++;
 		if (!pass) failed++;
 	}

@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find MSBuild and toolset
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found" }
+          $root = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $root) { throw "No Visual Studio with C++ tools found" }
+          $msbuild = Join-Path $root 'MSBuild\Current\Bin\MSBuild.exe'
+          if (-not (Test-Path $msbuild)) { throw "MSBuild.exe not found under $root" }
+          $year = 2022
+          if ($root -match '\\(\d{4})\\') { $year = [int]$Matches[1] }
+          $toolset = if ($year -ge 2026) { 'v145' } else { 'v143' }
+          "MSBUILD=$msbuild" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "TOOLSET=$toolset" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Write-Host "MSBuild: $msbuild (toolset $toolset)"
+
+      - name: Build Release x64
+        shell: cmd
+        run: '"%MSBUILD%" cpuemu.slnx /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=%TOOLSET% /nologo /v:minimal'
+
+      - name: Run all test suites
+        shell: cmd
+        run: tests\run_all.bat

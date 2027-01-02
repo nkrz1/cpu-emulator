@@ -46,6 +46,20 @@ The outputs go to `bin/`:
 - `bin/cpuemu-lib.lib`: the static library
 - `bin/cpuemu.h`: the public header, copied next to the library
 
+CMake also works (Windows only):
+
+```bat
+cmake -S . -B build -A x64
+cmake --build build --config Release
+```
+
+The outputs go to `build/bin/` (`Release` subfolder with Visual Studio generators).
+The CMake build is only for the library and the CLI; the test scripts expect
+the MSBuild layout in `bin/`.
+
+A GitHub Actions workflow (`.github/workflows/ci.yml`) builds the project and
+runs all test suites on each push and pull request.
+
 ## Use the CLI
 
 ```bat
@@ -62,11 +76,14 @@ Options:
 | `--fs-base <hex>` | initial FS segment base (default: 0) |
 | `--gs-base <hex>` | initial GS segment base (default: 0) |
 | `--stack-base <hex>` | stack base, 1 MiB (default: 7FFF00000000, x32: 20000000) |
+| `--reg <name>=<hex>` | set an initial register (`rax`..`r15`, `eax`..`edi`); can be repeated |
+| `--dump` | print all registers and `rflags` after the run |
 | `--x32` | run in 32-bit x86 mode (default: x64) |
 | `--trace` | print each instruction |
 
 Output: `ok=<0|1> rip=0x... rax=0x...`. The code stops when it returns to the
-sentinel address placed on the stack (`ret`).
+sentinel address placed on the stack (`ret`). With `--dump`, the CLI also
+prints the 16 general registers and `rflags`.
 
 ## Library example
 
@@ -228,19 +245,25 @@ Differences from x64 mode:
 - `loop` and `rep` use `ecx`. `jecxz` is the default for opcode `0xE3`.
 - `ret` sentinel for `run_code_ex` / `run_file_ex` is `0xDEADBEEF`.
 
-x86 features that also work in x32 mode:
+x86 features that also work in both modes:
 
+- `adc` with a register or memory operand (`0x10` to `0x13`) and `sbb al` / `sbb eax`
+  with an immediate (`0x1C`, `0x1D`).
+- `movnti` (`0x0F 0xC3`) as a normal store to memory (`r/m32` or `r/m64` with REX.W).
+- `cli` (`0xFA`) and `sti` (`0xFB`) set and clear the IF flag (bit 9 of `rflags`).
 - 16-bit addressing with the `0x67` prefix (`[bx+si]`, `[bp+di+disp8]`, `[disp16]`, ...).
   Effective addresses wrap at `0xFFFF`.
-- `mov` with absolute `moffs` (`0xA0` to `0xA3`) in both modes: 2, 4 or 8 address
+- `mov` with absolute `moffs` (`0xA0` to `0xA3`): 2, 4 or 8 address
   bytes depending on the mode and the `0x67` prefix.
 - `arpl` (`0x63`, which is `movsxd` in x64 mode), `pusha` / `popa` (`0x60` / `0x61`).
+- `0x82` (`add r/m8, imm8`, a legacy alias of `0x80`) is accepted in x32 mode only.
 - `0x66` operand-size prefix for 16-bit operands on the same opcodes as x64.
 - `loop`, `rep` and string instructions use `cx` / `si` / `di` with `0x67`.
 
 Limits in x32 mode: segment-register instructions (far `jmp`/`call`, `les`/`lds`,
-`bound`, `push`/`pop` of segments), BCD adjust instructions (`aaa`, `daa`, ...) and
-privileged or I/O instructions are not implemented. This is the same level as x64 mode.
+`bound`, `push`/`pop` of segments), BCD adjust instructions (`aaa`, `daa`, ...), x87,
+and other privileged or I/O instructions (`hlt`, `in`/`out`, control registers) are
+not implemented. This is the same level as x64 mode.
 
 ## Example tests and output
 
@@ -311,7 +334,7 @@ ok=1 rip=0xdeadbeefdeadbeef rax=0x37
 ### Normal x64 code on the real CPU and in cpuemu
 
 The runtime comparison runs the same x64 machine code in two ways: natively on the
-real CPU, and in cpuemu. Then it compares `rax`.
+real CPU, and in cpuemu. Then it compares `rax`, and the flags for the flag tests.
 
 ```bat
 tests\run_runtime_compare.bat
@@ -328,7 +351,26 @@ Output (shortened):
 [PASS] sse_addsd                    native=0x7 emu=ok1 rax=0x7
 [PASS] vpxor_256_high               native=0xffffffffffffffff emu=ok1 rax=0xffffffffffffffff
 [PASS] vfmadd132ps                  native=0x4226000041280000 emu=ok1 rax=0x4226000041280000
-19/19 runtime comparisons passed
+[PASS] adc_reg64                    native=0x9 emu=ok1 rax=0x9
+[PASS] movnti64                     native=0x1122334455667788 emu=ok1 rax=0x1122334455667788
+[PASS] flags_add_overflow           native=0x894 emu=ok1 flags=0x894
+[PASS] flags_sub_borrow             native=0x95 emu=ok1 flags=0x95
+30/30 runtime comparisons passed
+```
+
+### x32 runtime comparison
+
+`tests\run_runtime_compare_x32.bat` builds a 32-bit test program. That program runs
+the same x32 bytes on the real x86 CPU and in cpuemu (x32 mode). It compares
+`eax`, `ecx`, `edx`, `ebx`, `esi`, `edi` and the flags.
+
+Output (shortened):
+
+```text
+[PASS] add_basic              eax=0x28 ecx=0x22222222 edx=0x33333333 flags=0x4
+[PASS] adc_reg                eax=0x4 ecx=0x2 edx=0x33333333 flags=0x0
+[PASS] flags_add_overflow     eax=0x80000000 ecx=0x22222222 edx=0x33333333 flags=0x894
+30/30 x32 runtime comparisons passed
 ```
 
 ### CLI test suite
@@ -344,9 +386,21 @@ powershell -ExecutionPolicy Bypass -File tests\run_api_tests.ps1
 ```
 
 ```bat
-:: Comparison with the real CPU behavior
+:: Comparison with the real CPU behavior (x64)
 tests\run_runtime_compare.bat
+
+:: Comparison with the real CPU behavior (x32)
+:: Builds a 32-bit test program that runs the same bytes on the real x86 CPU and in cpuemu.
+tests\run_runtime_compare_x32.bat
+
+:: Run all test suites in one command
+tests\run_all.bat
 ```
+
+Both runtime comparison scripts check the result value (`rax` / `eax`) and the
+flags (`CF`, `PF`, `ZF`, `SF`, `OF`, and `AF` when the instruction defines it).
+The x32 script also compares `eax`, `ecx`, `edx`, `ebx`, `esi` and `edi`.
+Flags that the instruction leaves undefined on a real CPU are not compared.
 
 ## Limits
 
