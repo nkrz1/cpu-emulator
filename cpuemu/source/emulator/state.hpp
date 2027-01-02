@@ -21,6 +21,7 @@ public:
 	bool is_32;
 
 	bool exception_pending;
+	bool exception_has_error_code;
 	std::uint8_t exception_vector;
 	std::uint64_t exception_error_code;
 	std::uint64_t exception_saved_rip;
@@ -48,7 +49,7 @@ public:
 	auto update_flags_logic ( std::uint64_t result, operand_size size ) -> void;
 	auto update_af_add ( std::uint64_t a, std::uint64_t b, std::uint64_t carry ) -> void;
 	auto update_af_sub ( std::uint64_t a, std::uint64_t b, std::uint64_t borrow ) -> void;
-	auto raise_exception ( std::uint64_t saved_rip, std::uint8_t vector, std::uint64_t error_code = 0 ) -> void;
+	auto raise_exception ( std::uint64_t saved_rip, std::uint8_t vector, std::uint64_t error_code = 0, bool has_error_code = false ) -> void;
 	auto read_gpr ( std::uint8_t index ) const -> std::uint64_t;
 	auto write_gpr ( std::uint8_t index, std::uint64_t value ) -> void;
 	auto write_gpr_sized ( std::uint8_t index, std::uint64_t value, operand_size size ) -> void;
@@ -64,6 +65,7 @@ inline cpu_state::cpu_state ( )
 {
 	this->gpr.fill ( 0 );
 	this->exception_pending = false;
+	this->exception_has_error_code = false;
 	this->exception_vector = 0;
 	this->exception_error_code = 0;
 	this->exception_saved_rip = 0;
@@ -169,9 +171,10 @@ inline auto cpu_state::update_af_sub ( std::uint64_t a, std::uint64_t b, std::ui
 	this->set_flag ( this->flag_af, ( a & 0xF ) < ( ( b & 0xF ) + borrow ) );
 }
 
-inline auto cpu_state::raise_exception ( std::uint64_t saved_rip, std::uint8_t vector, std::uint64_t error_code ) -> void
+inline auto cpu_state::raise_exception ( std::uint64_t saved_rip, std::uint8_t vector, std::uint64_t error_code, bool has_error_code ) -> void
 {
 	this->exception_pending = true;
+	this->exception_has_error_code = has_error_code;
 	this->exception_vector = vector;
 	this->exception_error_code = error_code;
 	this->exception_saved_rip = saved_rip;
@@ -179,7 +182,12 @@ inline auto cpu_state::raise_exception ( std::uint64_t saved_rip, std::uint8_t v
 
 inline auto cpu_state::read_gpr ( std::uint8_t index ) const -> std::uint64_t
 {
-	if ( index >= 16 )
+	if ( index >= 16 && index < 20 )
+	{
+		return ( this->gpr[ index - 16 ] >> 8 ) & 0xFFULL;
+	}
+
+	if ( index >= 20 )
 	{
 		return 0;
 	}
@@ -189,7 +197,14 @@ inline auto cpu_state::read_gpr ( std::uint8_t index ) const -> std::uint64_t
 
 inline auto cpu_state::write_gpr ( std::uint8_t index, std::uint64_t value ) -> void
 {
-	if ( index >= 16 )
+	if ( index >= 16 && index < 20 )
+	{
+		const auto parent = static_cast< std::size_t > ( index - 16 );
+		this->gpr[ parent ] = ( this->gpr[ parent ] & ~0xFF00ULL ) | ( ( value & 0xFFULL ) << 8 );
+		return;
+	}
+
+	if ( index >= 20 )
 	{
 		return;
 	}
@@ -199,7 +214,21 @@ inline auto cpu_state::write_gpr ( std::uint8_t index, std::uint64_t value ) -> 
 
 inline auto cpu_state::write_gpr_sized ( std::uint8_t index, std::uint64_t value, operand_size size ) -> void
 {
-	if ( index >= 16 )
+	if ( index >= 16 && index < 20 )
+	{
+		const auto parent = static_cast< std::uint8_t > ( index - 16 );
+		if ( size == operand_size::byte )
+		{
+			this->write_gpr ( index, value );
+		}
+		else
+		{
+			this->write_gpr_sized ( parent, value, size );
+		}
+		return;
+	}
+
+	if ( index >= 20 )
 	{
 		return;
 	}
@@ -352,6 +381,7 @@ inline auto cpu_state::reset ( ) -> void
 	this->rip = 0;
 	this->rflags = 0x202;
 	this->exception_pending = false;
+	this->exception_has_error_code = false;
 	this->exception_vector = 0;
 	this->exception_error_code = 0;
 	this->exception_saved_rip = 0;

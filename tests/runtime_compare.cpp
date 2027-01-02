@@ -58,7 +58,7 @@ static const flag_case flag_cases[] = {
 	{ "flags_sar_neg", "B8 F0 FF FF FF C1 F8 02 9C 58 C3", 0xCC5 },
 	{ "flags_cmp_signed", "B8 FF FF FF FF 83 F8 01 9C 58 C3", 0xCD5 },
 	{ "flags_test_parity", "B8 03 00 00 00 85 C0 9C 58 C3", 0xCC5 },
-	{ "flags_inc_keeps_cf", "F9 B8 05 00 00 00 40 9C 58 C3", 0xCD5 },
+	{ "flags_inc_keeps_cf", "F9 B8 05 00 00 00 FF C0 9C 58 C3", 0xCD5 },
 	{ "flags_stc_adc", "F9 B8 FF FF FF FF 83 D0 00 9C 58 C3", 0xCD5 },
 	{ "flags_clc", "F9 F8 9C 58 C3", 0x1 },
 };

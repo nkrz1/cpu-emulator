@@ -1,6 +1,7 @@
 #pragma once
 #include <Windows.h>
 #include <cstdio>
+#include <cstring>
 #include <array>
 #include "types.hpp"
 #include "state.hpp"
@@ -50,6 +51,9 @@ public:
 	auto has_exception ( ) const -> bool;
 	auto get_exception_vector ( ) const -> std::uint8_t;
 	auto get_exception_error_code ( ) const -> std::uint64_t;
+	auto get_executed_count ( ) const -> std::uint64_t;
+	auto set_exception_handler ( std::uint64_t address ) -> void;
+	auto get_exception_handler ( ) const -> std::uint64_t;
 	auto set_debug ( bool value ) -> void;
 	auto set_mode ( bool is_32 ) -> void;
 	auto set_module_base ( std::uint64_t base ) -> void;
@@ -59,6 +63,9 @@ public:
 
 private:
 	auto execute ( const instruction& instr ) -> bool;
+	auto handle_exception ( std::uint64_t saved_rip, std::uint8_t vector, std::uint64_t error_code, bool has_error_code ) -> bool;
+	auto push_exception_value ( std::uint64_t value ) -> bool;
+	auto clear_decode_cache ( ) -> void;
 	auto fetch_instruction ( std::uint64_t address, std::uint8_t* buffer, std::size_t max_size ) -> bool;
 	auto is_control_flow_instruction ( instruction_type type ) const -> bool;
 	auto push_trace ( std::uint64_t rip, const std::uint8_t* bytes, std::uint8_t length, std::uint16_t type ) -> void;
@@ -83,7 +90,16 @@ private:
 		std::uint16_t type;
 	};
 
+	struct decode_cache_entry
+	{
+		std::uint64_t address = 0;
+		std::uint8_t bytes[ 15 ] = { };
+		bool valid = false;
+		instruction instr = { };
+	};
+
 	static constexpr std::size_t trace_capacity = 32;
+	static constexpr std::size_t decode_cache_size = 512;
 
 	std::uint64_t m_base;
 	cpu_state m_cpu;
@@ -94,6 +110,9 @@ private:
 	bool m_has_exception = false;
 	std::uint8_t m_exception_vector = 0;
 	std::uint64_t m_exception_error_code = 0;
+	std::uint64_t m_exception_handler = 0;
+	std::uint64_t m_executed_count = 0;
+	std::array< decode_cache_entry, decode_cache_size > m_decode_cache;
 	call_trace_fn m_call_trace_hook;
 	step_hook_fn m_step_hook;
 	std::array< trace_entry, trace_capacity > m_trace;
@@ -126,10 +145,34 @@ inline auto emulator::get_exception_error_code ( ) const -> std::uint64_t
 	return this->m_exception_error_code;
 }
 
+inline auto emulator::get_executed_count ( ) const -> std::uint64_t
+{
+	return this->m_executed_count;
+}
+
 inline auto emulator::set_mode ( bool is_32 ) -> void
 {
 	this->m_cpu.is_32 = is_32;
 	this->m_decoder.set_32bit ( is_32 );
+	this->clear_decode_cache ( );
+}
+
+inline auto emulator::clear_decode_cache ( ) -> void
+{
+	for ( auto& entry : this->m_decode_cache )
+	{
+		entry.valid = false;
+	}
+}
+
+inline auto emulator::set_exception_handler ( std::uint64_t address ) -> void
+{
+	this->m_exception_handler = address;
+}
+
+inline auto emulator::get_exception_handler ( ) const -> std::uint64_t
+{
+	return this->m_exception_handler;
 }
 
 inline auto emulator::get_cpu ( ) -> cpu_state&
@@ -3019,7 +3062,8 @@ inline auto emulator::execute ( const instruction& instr ) -> bool
 
 		case instruction_type::hlt:
 		{
-			this->log ( "[emu] stop instruction type=%d at 0x%llx\n", static_cast< int >( instr.type ), static_cast< unsigned long long >( instr.address ) );
+			this->log ( "[emu] hlt at 0x%llx: #GP(0)\n", static_cast< unsigned long long >( instr.address ) );
+			this->m_cpu.raise_exception ( instr.address, 13, 0, true );
 			return false;
 		}
 
@@ -3038,6 +3082,69 @@ inline auto emulator::execute ( const instruction& instr ) -> bool
 	}
 }
 
+inline auto emulator::push_exception_value ( std::uint64_t value ) -> bool
+{
+	std::uint64_t rsp = this->m_cpu.read_gpr ( 4 );
+	const bool is_32 = this->m_cpu.is_32;
+	const std::size_t size = is_32 ? 4 : 8;
+
+	if ( is_32 )
+	{
+		rsp = ( rsp - 4 ) & 0xFFFFFFFFULL;
+	}
+	else
+	{
+		rsp = rsp - 8;
+	}
+
+	if ( !this->m_memory.write ( rsp, &value, size ) )
+	{
+		return false;
+	}
+
+	this->m_cpu.write_gpr ( 4, rsp );
+	return true;
+}
+
+inline auto emulator::handle_exception ( std::uint64_t saved_rip, std::uint8_t vector, std::uint64_t error_code, bool has_error_code ) -> bool
+{
+	if ( this->m_cpu.is_32 )
+	{
+		saved_rip &= 0xFFFFFFFFULL;
+	}
+
+	if ( this->m_exception_handler != 0 )
+	{
+		const bool pushed = this->push_exception_value ( this->m_cpu.rflags ) &&
+			this->push_exception_value ( saved_rip ) &&
+			( !has_error_code || this->push_exception_value ( error_code ) );
+
+		if ( pushed )
+		{
+			std::uint64_t handler = this->m_exception_handler;
+			if ( this->m_cpu.is_32 )
+			{
+				handler &= 0xFFFFFFFFULL;
+			}
+			this->m_cpu.rip = handler;
+			this->log ( "[emu] exception vector=%u delivered to 0x%llx\n",
+						static_cast< unsigned > ( vector ),
+						static_cast< unsigned long long > ( handler ) );
+			return true;
+		}
+	}
+
+	this->m_cpu.rip = saved_rip;
+	this->m_has_exception = true;
+	this->m_exception_vector = vector;
+	this->m_exception_error_code = error_code;
+	this->log ( "[emu] exception vector=%u error_code=0x%llx rip=0x%llx\n",
+				static_cast< unsigned > ( vector ),
+				static_cast< unsigned long long > ( error_code ),
+				static_cast< unsigned long long > ( saved_rip ) );
+	return false;
+}
+
 inline auto emulator::step ( std::uint64_t address ) -> bool
 {
 	this->m_memory.clear_fault ( );
@@ -3053,23 +3160,41 @@ inline auto emulator::step ( std::uint64_t address ) -> bool
 	if ( !this->fetch_instruction ( address, instruction_bytes, sizeof ( instruction_bytes ) ) )
 	{
 		this->log ( "[emu] FAIL fetch rip=0x%llx\n", static_cast< unsigned long long > ( address ) );
+
+		if ( this->m_memory.has_last_fault ( ) )
+		{
+			const std::uint64_t fault_code = this->m_memory.get_last_fault_was_write ( ) ? 2ULL : 0ULL;
+			return this->handle_exception ( address, 14, fault_code, true );
+		}
+
 		return false;
 	}
 
 	instruction instr;
+	const std::size_t cache_slot = static_cast< std::size_t > ( ( address ^ ( address >> 9 ) ) & ( decode_cache_size - 1 ) );
+	auto& cache_entry = this->m_decode_cache[ cache_slot ];
 
-	if ( !this->m_decoder.decode ( instruction_bytes, sizeof ( instruction_bytes ), instr ) )
+	if ( cache_entry.valid && cache_entry.address == address &&
+		std::memcmp ( cache_entry.bytes, instruction_bytes, sizeof ( instruction_bytes ) ) == 0 )
 	{
-		this->log ( "[emu] FAIL decode rip=0x%llx (ida: 0x%llx) bytes=%02x %02x %02x %02x %02x %02x %02x %02x\n",
-					  static_cast< unsigned long long > ( address ),
-					  static_cast< unsigned long long > ( 0x180000000 + address - this->m_base ),
-					  instruction_bytes[ 0 ], instruction_bytes[ 1 ], instruction_bytes[ 2 ], instruction_bytes[ 3 ],
-					  instruction_bytes[ 4 ], instruction_bytes[ 5 ], instruction_bytes[ 6 ], instruction_bytes[ 7 ] );
-		this->m_cpu.rip = address;
-		this->m_has_exception = true;
-		this->m_exception_vector = 6;
-		this->m_exception_error_code = 0;
-		return false;
+		instr = cache_entry.instr;
+	}
+	else
+	{
+		if ( !this->m_decoder.decode ( instruction_bytes, sizeof ( instruction_bytes ), instr ) )
+		{
+			this->log ( "[emu] FAIL decode rip=0x%llx (ida: 0x%llx) bytes=%02x %02x %02x %02x %02x %02x %02x %02x\n",
+						  static_cast< unsigned long long > ( address ),
+						  static_cast< unsigned long long > ( 0x180000000 + address - this->m_base ),
+						  instruction_bytes[ 0 ], instruction_bytes[ 1 ], instruction_bytes[ 2 ], instruction_bytes[ 3 ],
+						  instruction_bytes[ 4 ], instruction_bytes[ 5 ], instruction_bytes[ 6 ], instruction_bytes[ 7 ] );
+			return this->handle_exception ( address, 6, 0, false );
+		}
+
+		cache_entry.address = address;
+		std::memcpy ( cache_entry.bytes, instruction_bytes, sizeof ( instruction_bytes ) );
+		cache_entry.valid = true;
+		cache_entry.instr = instr;
 	}
 
 	instr.address = address;
@@ -3083,11 +3208,7 @@ inline auto emulator::step ( std::uint64_t address ) -> bool
 					  instruction_bytes[ 0 ], instruction_bytes[ 1 ],
 					  instruction_bytes[ 2 ], instruction_bytes[ 3 ],
 					  instruction_bytes[ 4 ] );
-		this->m_cpu.rip = address;
-		this->m_has_exception = true;
-		this->m_exception_vector = 6;
-		this->m_exception_error_code = 0;
-		return false;
+		return this->handle_exception ( address, 6, 0, false );
 	}
 
 	this->log ( "[emu] rip=0x%llx (ida: 0x%llx) type=%d len=%u\n",
@@ -3100,20 +3221,18 @@ inline auto emulator::step ( std::uint64_t address ) -> bool
 	{
 		if ( this->m_cpu.exception_pending )
 		{
-			this->m_cpu.rip = this->m_cpu.exception_saved_rip;
-			if ( this->m_cpu.is_32 )
-			{
-				this->m_cpu.rip &= 0xFFFFFFFFULL;
-			}
-			this->m_has_exception = true;
-			this->m_exception_vector = this->m_cpu.exception_vector;
-			this->m_exception_error_code = this->m_cpu.exception_error_code;
+			const auto saved_rip = this->m_cpu.exception_saved_rip;
+			const auto vector = this->m_cpu.exception_vector;
+			const auto error_code = this->m_cpu.exception_error_code;
+			const bool has_error_code = this->m_cpu.exception_has_error_code;
 			this->m_cpu.exception_pending = false;
-			this->log ( "[emu] exception vector=%u error_code=0x%llx rip=0x%llx\n",
-						static_cast< unsigned > ( this->m_exception_vector ),
-						static_cast< unsigned long long > ( this->m_exception_error_code ),
-						static_cast< unsigned long long > ( this->m_cpu.rip ) );
-			return false;
+			return this->handle_exception ( saved_rip, vector, error_code, has_error_code );
+		}
+
+		if ( this->m_memory.has_last_fault ( ) )
+		{
+			const std::uint64_t fault_code = this->m_memory.get_last_fault_was_write ( ) ? 2ULL : 0ULL;
+			return this->handle_exception ( address, 14, fault_code, true );
 		}
 
 		this->m_cpu.rip = address;
@@ -3179,6 +3298,7 @@ inline auto emulator::run ( std::uint64_t start_address, std::uint64_t end_addre
 	this->m_exception_vector = 0;
 	this->m_exception_error_code = 0;
 	this->m_cpu.exception_pending = false;
+	this->m_executed_count = 0;
 
 	std::size_t instruction_count = 0;
 
@@ -3186,18 +3306,21 @@ inline auto emulator::run ( std::uint64_t start_address, std::uint64_t end_addre
 	{
 		if ( this->m_cpu.rip == end_address )
 		{
+			this->m_executed_count = instruction_count;
 			this->log ( "[emu] run OK at end_address after %zu instructions\n", instruction_count );
 			return true;
 		}
 
 		if ( this->m_cpu.rip == 0 )
 		{
+			this->m_executed_count = instruction_count;
 			this->log ( "[emu] run FAIL null rip at instruction_count=%zu\n", instruction_count );
 			return false;
 		}
 
 		if ( !this->step ( this->m_cpu.rip ) )
 		{
+			this->m_executed_count = instruction_count;
 			this->log ( "[emu] run FAIL at instruction_count=%zu rip=0x%llx\n",
 						instruction_count, static_cast< unsigned long long > ( this->m_cpu.rip ) );
 			return false;
@@ -3206,6 +3329,7 @@ inline auto emulator::run ( std::uint64_t start_address, std::uint64_t end_addre
 		instruction_count++;
 	}
 
+	this->m_executed_count = instruction_count;
 	if ( this->m_cpu.rip != end_address )
 	{
 		this->log ( "[emu] run FAIL budget exhausted after %zu instructions, rip=0x%llx (ida: 0x%llx) stopped=%d\n",

@@ -100,6 +100,7 @@ namespace
 		out.ok = cpu.run ( code_base + entry_offset, sentinel, max_instructions );
 		out.rip = state.rip;
 		out.rax = state.read_gpr ( 0 );
+		out.executed = cpu.get_executed_count ( );
 
 		if ( cpu.has_exception ( ) )
 		{
@@ -142,7 +143,7 @@ namespace cpuemu
 {
 	auto version ( ) -> const char*
 	{
-		return "1.2.0";
+		return "1.3.0";
 	}
 
 	auto run_code ( const std::uint8_t* code, std::size_t size,
@@ -265,7 +266,22 @@ namespace cpuemu
 			for ( std::size_t i = 0; i < 16; i++ )
 			{
 				state.gpr[ i ] = is_32 ? ( init.gpr[ i ] & 0xFFFFFFFFULL ) : init.gpr[ i ];
+
+				for ( std::size_t j = 0; j < 16; j++ )
+				{
+					state.xmm[ i ][ j ] = init.xmm[ i ][ j ];
+					state.ymm_hi[ i ][ j ] = init.ymm_hi[ i ][ j ];
+				}
+
+				state.ymm[ i ].fill ( 0 );
+				for ( std::size_t j = 0; j < 16; j++ )
+				{
+					state.ymm[ i ][ j ] = init.xmm[ i ][ j ];
+					state.ymm[ i ][ 16 + j ] = init.ymm_hi[ i ][ j ];
+				}
 			}
+
+			cpu.set_exception_handler ( init.exception_handler );
 
 			state.rip = is_32 ? ( init.rip & 0xFFFFFFFFULL ) : init.rip;
 			if ( is_32 )
@@ -281,12 +297,20 @@ namespace cpuemu
 				for ( std::size_t i = 0; i < 16; i++ )
 				{
 					out.cpu.gpr[ i ] = state.gpr[ i ];
+
+					for ( std::size_t j = 0; j < 16; j++ )
+					{
+						out.cpu.xmm[ i ][ j ] = state.xmm[ i ][ j ];
+						out.cpu.ymm_hi[ i ][ j ] = state.ymm_hi[ i ][ j ];
+					}
 				}
 
 				out.cpu.rip = state.rip;
 				out.cpu.rflags = state.rflags;
 				out.cpu.fs_base = state.fs_base;
 				out.cpu.gs_base = state.gs_base;
+				out.cpu.mode = is_32 ? CPUEMU_MODE_X32 : CPUEMU_MODE_X64;
+				out.cpu.exception_handler = cpu.get_exception_handler ( );
 			};
 
 			std::uint64_t executed = 0;
@@ -332,6 +356,16 @@ namespace cpuemu
 						out.reason = CPUEMU_STOP_MEMORY;
 						out.fault_address = cpu.get_memory ( ).get_last_fault_address ( );
 						out.fault_is_write = cpu.get_memory ( ).get_last_fault_was_write ( ) ? 1 : 0;
+						if ( cpu.has_exception ( ) )
+						{
+							out.exception_vector = cpu.get_exception_vector ( );
+							out.exception_error_code = cpu.get_exception_error_code ( );
+						}
+						else
+						{
+							out.exception_vector = CPUEMU_EXCEPTION_PAGE_FAULT;
+							out.exception_error_code = out.fault_is_write ? 2ULL : 0ULL;
+						}
 					}
 					else if ( cpu.has_exception ( ) )
 					{
@@ -381,7 +415,7 @@ extern "C"
 	{
 		const auto result = cpuemu::run_code ( code, size, entry_offset, max_instructions,
 				trace != 0, fs_base, gs_base, stack_base );
-		return { result.ok ? 1 : 0, result.rip, result.rax, result.exception_vector, result.exception_error_code };
+		return { result.ok ? 1 : 0, result.rip, result.rax, result.exception_vector, result.exception_error_code, result.executed };
 	}
 
 	auto cpuemu_run_code_ex ( const uint8_t* code, size_t size,
@@ -396,7 +430,7 @@ extern "C"
 		const auto result = cpuemu::run_code_ex ( code, size, entry_offset, max_instructions,
 				trace != 0, fs_base, gs_base, stack_base,
 				mode == CPUEMU_MODE_X32 ? CPUEMU_MODE_X32 : CPUEMU_MODE_X64 );
-		return { result.ok ? 1 : 0, result.rip, result.rax, result.exception_vector, result.exception_error_code };
+		return { result.ok ? 1 : 0, result.rip, result.rax, result.exception_vector, result.exception_error_code, result.executed };
 	}
 
 	auto cpuemu_run_file ( const char* path,
@@ -409,7 +443,7 @@ extern "C"
 	{
 		const auto result = cpuemu::run_file ( path, entry_offset, max_instructions,
 				trace != 0, fs_base, gs_base, stack_base );
-		return { result.ok ? 1 : 0, result.rip, result.rax, result.exception_vector, result.exception_error_code };
+		return { result.ok ? 1 : 0, result.rip, result.rax, result.exception_vector, result.exception_error_code, result.executed };
 	}
 
 	auto cpuemu_run_file_ex ( const char* path,
@@ -424,7 +458,7 @@ extern "C"
 		const auto result = cpuemu::run_file_ex ( path, entry_offset, max_instructions,
 				trace != 0, fs_base, gs_base, stack_base,
 				mode == CPUEMU_MODE_X32 ? CPUEMU_MODE_X32 : CPUEMU_MODE_X64 );
-		return { result.ok ? 1 : 0, result.rip, result.rax, result.exception_vector, result.exception_error_code };
+		return { result.ok ? 1 : 0, result.rip, result.rax, result.exception_vector, result.exception_error_code, result.executed };
 	}
 
 	auto cpuemu_run_memory ( cpuemu_read_fn read_fn, cpuemu_write_fn write_fn, cpuemu_step_fn step_fn,

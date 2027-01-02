@@ -820,7 +820,8 @@ $tests = @(
     @{ Name = "x32_sbb_imm"; Asm = "x32: stc; sbb eax,3; ret"; Hex = "F9 1D 03 00 00 00 C3"; Rax = "0xfffffffc"; X32 = $true },
     @{ Name = "x32_82_alias"; Asm = "x32: mov al,10; 82 C0 05 (add al,5); ret"; Hex = "B0 0A 82 C0 05 C3"; Rax = "0xf"; X32 = $true },
     @{ Name = "x32_cli"; Asm = "x32: cli; push eax flags; pop eax; ret"; Hex = "FA 9C 58 C3"; Rax = "0x2"; X32 = $true },
-    @{ Name = "x32_movnti"; Asm = "x32: mov eax,0x55667788; movnti [esp-4],eax; mov eax,[esp-4]; ret"; Hex = "B8 88 77 66 55 0F C3 44 24 FC 8B 44 24 FC C3"; Rax = "0x55667788"; X32 = $true }
+    @{ Name = "x32_movnti"; Asm = "x32: mov eax,0x55667788; movnti [esp-4],eax; mov eax,[esp-4]; ret"; Hex = "B8 88 77 66 55 0F C3 44 24 FC 8B 44 24 FC C3"; Rax = "0x55667788"; X32 = $true },
+    @{ Name = "cli_stop_before_ret"; Asm = "--stop 5: stops before ret"; Hex = "B8 01 00 00 00 C3"; Rax = "0x1"; Stop = "5" }
 )
 
 $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("cpuemu-tests-" + [System.Guid]::NewGuid().ToString("N"))
@@ -841,6 +842,7 @@ try {
         if ($test.ContainsKey("StackBase")) { $cliArgs += @("--stack-base", $test.StackBase) }
         if ($test.ContainsKey("Max")) { $cliArgs += @("--max", $test.Max) }
         if ($test.ContainsKey("X32")) { $cliArgs += @("--x32") }
+        if ($test.ContainsKey("Stop")) { $cliArgs += @("--stop", $test.Stop) }
         $output = & $Exe @cliArgs 2>&1 | Out-String
         $exitCode = $LASTEXITCODE
 

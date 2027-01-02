@@ -19,9 +19,14 @@ jobs:
           if (-not $root) { throw "No Visual Studio with C++ tools found" }
           $msbuild = Join-Path $root 'MSBuild\Current\Bin\MSBuild.exe'
           if (-not (Test-Path $msbuild)) { throw "MSBuild.exe not found under $root" }
-          $year = 2022
-          if ($root -match '\\(\d{4})\\') { $year = [int]$Matches[1] }
-          $toolset = if ($year -ge 2026) { 'v145' } else { 'v143' }
+          $toolset = 'v143'
+          $toolsDir = Join-Path $root 'VC\Tools\MSVC'
+          if (Test-Path $toolsDir) {
+            $latestTools = Get-ChildItem $toolsDir -Directory | Sort-Object Name -Descending | Select-Object -First 1
+            if ($latestTools -and $latestTools.Name -match '^14\.(\d+)') {
+              if ([int]$Matches[1] -ge 50) { $toolset = 'v145' }
+            }
+          }
           "MSBUILD=$msbuild" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           "TOOLSET=$toolset" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           Write-Host "MSBuild: $msbuild (toolset $toolset)"
@@ -30,6 +35,39 @@ jobs:
         shell: cmd
         run: '"%MSBUILD%" cpuemu.slnx /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=%TOOLSET% /nologo /v:minimal'
 
+      # run_all.bat runs: API tests, exception tests, CLI tests, x64/x32 runtime
+      # comparison, short fuzzing, DLL test (builds ReleaseDll x64) and the benchmark.
       - name: Run all test suites
         shell: cmd
         run: tests\run_all.bat
+
+  cmake:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -A x64
+
+      - name: Build Release
+        run: cmake --build build --config Release
+
+      - name: Install
+        shell: pwsh
+        run: cmake --install build --config Release --prefix (Join-Path $env:RUNNER_TEMP 'cpuemu-install')
+
+      - name: Check installed files
+        shell: pwsh
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'cpuemu-install'
+          if (-not (Test-Path $prefix)) { throw "Install prefix not found: $prefix" }
+          $files = Get-ChildItem -Recurse -File $prefix
+          foreach ($name in @('cpuemu-main.exe', 'cpuemu-lib.lib', 'cpuemu.h')) {
+            if (-not ($files | Where-Object { $_.Name -eq $name })) {
+              throw "Missing $name in install output"
+            }
+          }
+          $exe = $files | Where-Object { $_.Name -eq 'cpuemu-main.exe' } | Select-Object -First 1
+          & $exe.FullName --version
+          if ($LASTEXITCODE -ne 0) { throw "cpuemu-main.exe --version failed" }
+          Get-ChildItem -Recurse -File $prefix | ForEach-Object { $_.FullName }

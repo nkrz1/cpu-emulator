@@ -345,6 +345,13 @@ namespace instructions
 
 			cpu.update_flags_zsp ( result, operand.size );
 			cpu.update_af_add ( value, 1, 0 );
+			{
+				const auto mask = ( operand.size == operand_size::byte ) ? 0xFFULL :
+					( operand.size == operand_size::word ) ? 0xFFFFULL :
+					( operand.size == operand_size::dword ) ? 0xFFFFFFFFULL : 0xFFFFFFFFFFFFFFFFULL;
+				const auto sign_max = ( mask >> 1 );
+				cpu.set_flag ( cpu_state::flag_of, ( value & mask ) == sign_max );
+			}
 
 			if ( operand.type == operand_type::reg )
 			{
@@ -411,6 +418,13 @@ namespace instructions
 
 			cpu.update_flags_zsp ( result, operand.size );
 			cpu.update_af_sub ( value, 1, 0 );
+			{
+				const auto mask = ( operand.size == operand_size::byte ) ? 0xFFULL :
+					( operand.size == operand_size::word ) ? 0xFFFFULL :
+					( operand.size == operand_size::dword ) ? 0xFFFFFFFFULL : 0xFFFFFFFFFFFFFFFFULL;
+				const auto sign_min = ( mask >> 1 ) + 1;
+				cpu.set_flag ( cpu_state::flag_of, ( value & mask ) == sign_min );
+			}
 
 			if ( operand.type == operand_type::reg )
 			{

@@ -6105,7 +6105,27 @@ inline auto decoder::decode ( const std::uint8_t* bytes, std::size_t max_length,
 		return false;
 	}
 
-	return this->validate_lock ( instr );
+	if ( !this->validate_lock ( instr ) )
+	{
+		return false;
+	}
+
+	// Byte registers 4..7 are AH/CH/DH/BH (high byte of rax/rcx/rdx/rbx)
+	// when there is no REX prefix (always in x32 mode). They are mapped to
+	// pseudo registers 16..19, where 16..19 are the high bytes of gpr 0..3.
+	if ( !instr.has_rex )
+	{
+		for ( std::uint8_t i = 0; i < instr.operand_count; i++ )
+		{
+			auto& op = instr.operands[ i ];
+			if ( op.type == operand_type::reg && op.size == operand_size::byte && op.reg >= 4 && op.reg <= 7 )
+			{
+				op.reg = static_cast< std::uint8_t > ( 16 + ( op.reg - 4 ) );
+			}
+		}
+	}
+
+	return true;
 }
 
 inline auto decoder::validate_lock ( const instruction& instr ) const -> bool

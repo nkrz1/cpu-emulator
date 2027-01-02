@@ -114,6 +114,7 @@ namespace
 			"  --gs-base <hex>    initial GS segment base (default: 0)\n"
 			"  --stack-base <hex> stack region base, 1 MiB (default: 7FFF00000000, x32: 20000000)\n"
 			"  --reg <name>=<hex> set an initial register (rax..r15, eax..edi)\n"
+			"  --stop <hex>       stop before this code offset (not executed)\n"
 			"  --dump             print all registers and flags after the run\n"
 			"  --x32              run in 32-bit x86 mode\n"
 			"  --trace            print each instruction\n" );
@@ -143,6 +144,8 @@ auto main ( int argc, char** argv ) -> int
 	bool trace = false;
 	bool x32 = false;
 	bool dump = false;
+	bool has_stop = false;
+	std::uint64_t stop_offset = 0;
 	std::vector< reg_override > overrides;
 
 	for ( int index = 1; index < argc; index++ )
@@ -188,6 +191,11 @@ auto main ( int argc, char** argv ) -> int
 			}
 
 			overrides.push_back ( { reg, std::strtoull ( equals + 1, nullptr, 16 ) } );
+		}
+		else if ( std::strcmp ( argv[ index ], "--stop" ) == 0 && index + 1 < argc )
+		{
+			stop_offset = std::strtoull ( argv[ ++index ], nullptr, 16 );
+			has_stop = true;
 		}
 		else if ( std::strcmp ( argv[ index ], "--trace" ) == 0 )
 		{
@@ -268,15 +276,17 @@ auto main ( int argc, char** argv ) -> int
 		initial.gpr[ item.index ] = item.value;
 	}
 
+	const std::uint64_t stop_address = has_stop ? ( code_base + stop_offset ) : sentinel;
+
 	const auto result = cpuemu_run_memory ( read_memory, write_memory,
-		trace ? step_trace : nullptr, &view, &initial, sentinel, max_instructions );
+		trace ? step_trace : nullptr, &view, &initial, stop_address, max_instructions );
 
 	std::printf ( "ok=%d rip=0x%llx rax=0x%llx\n",
 				  result.ok ? 1 : 0,
 				  static_cast< unsigned long long > ( result.cpu.rip ),
 				  static_cast< unsigned long long > ( result.cpu.gpr[ 0 ] ) );
 
-	if ( result.reason == CPUEMU_STOP_EXCEPTION )
+	if ( result.exception_vector >= 0 )
 	{
 		std::printf ( "exception=vector=%d error_code=0x%llx\n",
 					  result.exception_vector,

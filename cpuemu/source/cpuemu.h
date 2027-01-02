@@ -31,6 +31,7 @@ typedef struct cpuemu_run_result
 	uint64_t rax;
 	int exception_vector;          /* cpuemu_exception_vector, -1 if none */
 	uint64_t exception_error_code; /* error code (0 when the exception pushes none) */
+	uint64_t executed;             /* number of executed instructions (0 on early failure) */
 } cpuemu_run_result;
 
 typedef enum cpuemu_mode
@@ -87,6 +88,9 @@ typedef struct cpuemu_cpu_state
 	uint64_t fs_base;
 	uint64_t gs_base;
 	uint32_t mode;      /* cpuemu_mode, 0 = x64, 1 = x32 */
+	uint64_t exception_handler; /* 0 = report only; else deliver exceptions to this address */
+	uint8_t xmm[16][16];   /* low 128 bits of xmm0..xmm15 */
+	uint8_t ymm_hi[16][16]; /* high 128 bits of ymm0..ymm15 */
 } cpuemu_cpu_state;
 
 typedef enum cpuemu_stop_reason
@@ -104,7 +108,9 @@ typedef enum cpuemu_exception_vector
 	CPUEMU_EXCEPTION_NONE = -1,
 	CPUEMU_EXCEPTION_DIVIDE_ERROR = 0,   /* #DE: div/idiv by zero or quotient overflow */
 	CPUEMU_EXCEPTION_BREAKPOINT = 3,     /* #BP: int3 (0xCC) */
-	CPUEMU_EXCEPTION_INVALID_OPCODE = 6  /* #UD: ud2 or invalid instruction bytes */
+	CPUEMU_EXCEPTION_INVALID_OPCODE = 6, /* #UD: ud2 or invalid instruction bytes */
+	CPUEMU_EXCEPTION_GENERAL_PROTECTION = 13, /* #GP: hlt */
+	CPUEMU_EXCEPTION_PAGE_FAULT = 14     /* #PF: memory access refused by a callback */
 } cpuemu_exception_vector;
 
 typedef struct cpuemu_run_result2
@@ -138,6 +144,7 @@ namespace cpuemu
 		std::uint64_t rax = 0;
 		int exception_vector = -1;
 		std::uint64_t exception_error_code = 0;
+		std::uint64_t executed = 0;
 	};
 
 	CPUEMU_API auto version ( ) -> const char*;
